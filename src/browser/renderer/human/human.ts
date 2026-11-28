@@ -5,6 +5,8 @@ interface HumanState { tabs: HumanTabView[]; activeId: number | null; canGoBack:
 interface HumanApprovalView { id: string; sessionId: string; host: string; kind: 'form' | 'download'; detail?: string; expiresAt: number }
 /** 북마크(카드 20261125-bookmarks): 링크는 url, 폴더는 children */
 interface HumanBookmark { id: string; title: string; url?: string; icon?: string; children?: HumanBookmark[] }
+/** 확장 화면 카드(카드 20261128-ext-hiding) */
+interface HumanExtensionView { path: string; enabled: boolean; state: 'loaded' | 'disabled' | 'error'; id?: string; name?: string; version?: string; error?: string }
 interface HumanSessionView { sessionId: string; label?: string; tabs: HumanTabView[]; activeId: number | null }
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 전역 Window 확장(preload가 연 humanApi)이라 선언만 있다
 interface Window {
@@ -21,6 +23,8 @@ interface Window {
     onBookmarkPrompt(listener: (p: { mode: 'newFolder' } | { mode: 'rename'; id: string; title: string }) => void): void;
     onFind(listener: (f: { open: boolean; focus?: boolean; active?: number; matches?: number }) => void): void;
     onZoomNotice(listener: (percent: number) => void): void;
+    onScreen(listener: (name: string | null) => void): void;
+    onExtensions(listener: (rows: HumanExtensionView[]) => void): void;
   };
 }
 
@@ -54,7 +58,80 @@ interface Window {
   api.command({ cmd: 'relayout' });
   viewingEl.querySelector('.back-to-own')?.addEventListener('click', () => api.command({ cmd: 'view', sessionId: null }));
 
-  api.onState((s) => {
+  /**
+   * 내 탭 자리 화면(카드 20261128-ext-hiding E1, DOC-03-UI SCR-18). 열린 동안 주소창은 화면 이름(읽기 전용).
+   * Esc·✕면 닫는다. 탭 누르기·새 탭은 main이 닫는다
+   */
+  const SCREEN_TITLES: Record<string, string> = { extensions: '확장 프로그램' };
+  const screenEl = byId<HTMLElement>('screen');
+  let screenName: string | null = null;
+  let lastState: HumanState | undefined;
+  const closeScreen = () => api.command({ cmd: 'screen', name: null });
+  screenEl.querySelector('.screen-close')?.addEventListener('click', closeScreen);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && screenName !== null && !e.isComposing) closeScreen(); });
+  api.onScreen((name) => {
+    screenName = name;
+    screenEl.hidden = name === null;
+    screenEl.dataset.name = name ?? '';
+    if (name !== null) address.blur();
+    if (lastState) renderState(lastState);
+  });
+  const extList = byId<HTMLDivElement>('ext-list');
+  const extEmpty = screenEl.querySelector<HTMLElement>('.ext-empty');
+  const STATE_LABELS = { loaded: '켜짐', disabled: '꺼짐', error: '오류' } as const;
+  byId<HTMLButtonElement>('ext-add').addEventListener('click', () => api.command({ cmd: 'extensionAdd' }));
+  api.onExtensions((rows) => {
+    if (extEmpty) extEmpty.hidden = rows.length > 0;
+    extList.replaceChildren(...rows.map((r) => {
+      const card = document.createElement('div');
+      card.className = `ext-card ${r.state}`;
+      card.dataset.path = r.path;
+      const head = document.createElement('div');
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = r.name ?? r.path.split('/').filter(Boolean).pop() ?? r.path;
+      const version = document.createElement('span');
+      version.className = 'version';
+      version.textContent = r.version ?? '—';
+      const state = document.createElement('span');
+      state.className = `state ${r.state}`;
+      state.textContent = STATE_LABELS[r.state];
+      head.append(name, version, state);
+      const toggle = document.createElement('label');
+      toggle.className = 'toggle';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = r.enabled;
+      box.addEventListener('change', () => api.command({ cmd: 'extensionToggle', path: r.path, on: box.checked }));
+      toggle.append(box, '켜기');
+      const path = document.createElement('div');
+      path.className = 'path';
+      path.textContent = r.path;
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      const reloadBtn = document.createElement('button');
+      reloadBtn.type = 'button';
+      reloadBtn.textContent = '다시 읽기';
+      reloadBtn.addEventListener('click', () => api.command({ cmd: 'extensionReload', path: r.path }));
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'remove';
+      removeBtn.textContent = '지우기';
+      removeBtn.addEventListener('click', () => api.command({ cmd: 'extensionRemove', path: r.path }));
+      actions.append(reloadBtn, removeBtn);
+      card.append(head, toggle, path);
+      if (r.error) {
+        const err = document.createElement('div');
+        err.className = 'error-text';
+        err.textContent = `읽지 못함: ${r.error}`;
+        card.append(err);
+      }
+      card.append(actions);
+      return card;
+    }));
+  });
+
+  const renderState = (s: HumanState) => {
     // 보기 대상이 바뀌면(세션 ↔ 내 탭) 주소창에 남은 값·포커스를 버린다. 끝난 세션 주소로 내 탭이 이동하지 않게
     const switched = viewing !== s.viewing;
     viewing = s.viewing;
@@ -62,7 +139,7 @@ interface Window {
     document.body.classList.toggle('viewing', viewing !== null);
     viewingEl.hidden = viewing === null;
     (viewingEl.querySelector('.label') as HTMLSpanElement).textContent = viewing === null ? '' : `세션 ${s.viewingLabel ?? viewing} 보는 중`;
-    address.readOnly = viewing !== null;
+    address.readOnly = viewing !== null || screenName !== null;
     reload.disabled = viewing !== null;
     newTab.disabled = viewing !== null;
     viewEmpty.hidden = viewing === null || s.tabs.length > 0;
@@ -86,7 +163,8 @@ interface Window {
       return el;
     }));
     const active = s.tabs.find((t) => t.id === s.activeId);
-    if (switched || viewing !== null || document.activeElement !== address) address.value = active?.url ?? '';
+    if (screenName !== null) address.value = SCREEN_TITLES[screenName] ?? '';
+    else if (switched || viewing !== null || document.activeElement !== address) address.value = active?.url ?? '';
     loading.hidden = !active?.loading;
     back.disabled = !s.canGoBack;
     forward.disabled = !s.canGoForward;
@@ -96,7 +174,8 @@ interface Window {
     zoomBtn.hidden = viewing !== null || s.zoom === 100;
     zoomBtn.title = `배율 ${s.zoom}% · 누르면 100% (⌘0)`;
     if (zoomBtn.hidden) zoomNotice.hidden = true;
-  });
+  };
+  api.onState((s) => { lastState = s; renderState(s); });
 
   // 확대·축소(카드 20261128-find-zoom Z1, SCR-14)
   const zoomBtn = byId<HTMLButtonElement>('zoom-button');

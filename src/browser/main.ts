@@ -18,6 +18,7 @@ import {
   addBookmark, addFolder, findById, findByUrl, isFolder, moveNode, readBookmarks, removeBookmark, renameNode, writeBookmarks, type BookmarkNode,
 } from './bookmarks';
 import { readZoom, writeZoom, zoomCss } from './zoom';
+import { ExtensionManager } from './extensions';
 import type { BrowserReply, LauncherToBrowser, WindowInfo } from '../shared/ipc';
 
 const QUARANTINE_DIR_NAME = 'quarantine';
@@ -84,7 +85,7 @@ const shownTab = (): BrowserReply => {
   const s = human.shown();
   const focused = s.focusedContentsId;
   const focusedSession = focused === undefined ? null : [...agents.values()].find((a) => a.contentsIds.has(focused))?.sessionId ?? null;
-  if (s.view === 'human') return { type: 'shownTab', view: 'human', exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount };
+  if (s.view === 'human') return { type: 'shownTab', view: 'human', humanTabShown: s.contentsId !== undefined, exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount };
   const targetId = s.contentsId === undefined ? undefined : agents.get(s.sessionId)?.targetIds.get(s.contentsId);
   return { type: 'shownTab', view: 'session', sessionId: s.sessionId, ...(targetId ? { targetId } : {}), exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount };
 };
@@ -167,6 +168,22 @@ const toggleBookmark = async () => {
 const openBookmark = (id: string, newTab: boolean) => {
   const b = findById(bookmarks, id);
   if (b && !isFolder(b)) human?.openUrl(b.url, newTab);
+};
+/**
+ * 직접 만든 확장(카드 20261128-ext-hiding E2·E3). 사람 창을 만들기 전에 켜진 확장을 읽는다(처음 탭에도 들어가게).
+ * 사람 창 UI는 기본 세션이라 확장이 닿지 않는다. 에이전트 쪽 길(ipc·제어 API)은 만들지 않는다(P-13)
+ */
+let extensions: ExtensionManager | undefined;
+/** 확장 폴더: 사람이 창에서 고른 것. 시험은 창 대신 AGENT_BROWSER_EXTENSION_DIR을 준다 */
+const pickExtensionDir = async (): Promise<string | undefined> => {
+  if (process.env.AGENT_BROWSER_EXTENSION_DIR) return process.env.AGENT_BROWSER_EXTENSION_DIR;
+  if (!human) return undefined;
+  const r = await dialog.showOpenDialog(human.win, { title: '확장 폴더(manifest.json이 있는 폴더)', properties: ['openDirectory'] });
+  return r.canceled ? undefined : r.filePaths[0];
+};
+const addExtension = async () => {
+  const dir = await pickExtensionDir();
+  if (dir) await extensions?.add(dir);
 };
 /** 북마크 파일 고르기 창의 형식(브라우저들의 "북마크 내보내기" 파일) */
 const BOOKMARK_FILE_FILTERS = [{ name: '북마크 HTML', extensions: ['html', 'htm'] }];
@@ -343,6 +360,8 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
     }
     case 'pageTools':
       return pageTools();
+    case 'extensions':
+      return { type: 'extensions', items: extensions?.rows() ?? [] };
     case 'findState':
       return human ? { type: 'findState', ...human.findState() } : { type: 'error', message: '사람 창이 없다' };
     case 'clipboard':
@@ -452,7 +471,7 @@ const bringHumanToFront = () => {
 };
 app.on('activate', bringHumanToFront);
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   bookmarks = readBookmarks(app.getPath('userData'));
   applyTheme(readSettings(app.getPath('userData')).theme);
   const shared = session.fromPartition(SHARED_PARTITION);
@@ -460,6 +479,8 @@ app.whenReady().then(() => {
   shared.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   shared.setPermissionCheckHandler(() => false);
   installFormGate(shared, sessionOfContents, approvals);
+  extensions = new ExtensionManager(shared.extensions, app.getPath('userData'), (rows) => human?.showExtensions(rows));
+  await extensions.loadAll(); // 사람 탭을 만들기 전에(F-BR-12)
   installDownloadGate(shared, {
     sessionOf: sessionOfContents,
     isHuman: (contentsId) => human?.tabs.webContentsIds.includes(contentsId) ?? false,
@@ -488,12 +509,17 @@ app.whenReady().then(() => {
     bookmarkNewFolder: (title) => setBookmarks(addFolder(bookmarks, title)),
     themeMenu,
     popupMenu: popupAt,
+    extensionAdd: () => void addExtension(),
+    extensionToggle: (path, on) => void extensions?.setEnabled(path, on),
+    extensionReload: (path) => void extensions?.reload(path),
+    extensionRemove: (path) => extensions?.remove(path),
   }, {
     initial: readSettings(app.getPath('userData')).followAgents,
     save: (on) => writeSettings(app.getPath('userData'), { ...readSettings(app.getPath('userData')), followAgents: on }),
   }, zoomStore(app.getPath('userData')));
   human.showTheme(theme);
   human.showBookmarks(bookmarks);
+  human.showExtensions(extensions.rows());
   // 업데이트를 누르면 설치 스크립트를 띄운 뒤 끝난다. 끝내기 전에 쿠키를 디스크에 쓴다(quit 명령과 같다)
   updater = startUpdater(readSettings(app.getPath('userData')).updateCheck, (s) => human?.showUpdate(s), () => {
     void session.fromPartition(SHARED_PARTITION).cookies.flushStore().catch(() => undefined).then(() => app.quit());

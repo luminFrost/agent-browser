@@ -59,7 +59,28 @@ export type HumanCommand =
   /** 찾기 막대를 닫았다(Esc·✕): 강조를 지운다 */
   | { cmd: 'findClose' }
   /** 돋보기·재설정: 지금 사이트를 100%로(카드 20261128-find-zoom Z1) */
-  | { cmd: 'zoomReset' };
+  | { cmd: 'zoomReset' }
+  /** 내 탭 자리에 화면을 연다(name) 또는 닫는다(null). 그동안 내 탭 view를 숨긴다(카드 20261128-ext-hiding E1, D-12) */
+  | { cmd: 'screen'; name: ScreenName | null }
+  /** 확장 화면(카드 20261128-ext-hiding E2·E3): 폴더 고르기 창으로 더하기, 켜기·끄기, 다시 읽기, 지우기 */
+  | { cmd: 'extensionAdd' }
+  | { cmd: 'extensionToggle'; path: string; on: boolean }
+  | { cmd: 'extensionReload'; path: string }
+  | { cmd: 'extensionRemove'; path: string };
+
+/** 내 탭 자리에 그리는 사람 창 UI 화면(DOC-03-UI SCR-18) */
+export type ScreenName = 'extensions';
+
+/** 확장 화면의 카드 하나(DOC-04-API 7·8장). state가 error면 error에 이유 */
+export interface ExtensionView {
+  path: string;
+  enabled: boolean;
+  state: 'loaded' | 'disabled' | 'error';
+  id?: string;
+  name?: string;
+  version?: string;
+  error?: string;
+}
 
 /** 찾기 막대에 보일 것. open false면 닫는다, focus면 칸에 커서(이미 열려 있으면 글자 모두 선택) */
 export type FindView = { open: false } | { open: true; focus?: boolean; active?: number; matches?: number };

@@ -1,3 +1,4 @@
+import type { ExtensionView } from './tabState';
 /** 런처 → 브라우저 main 명령 (fd 5의 Node ipc 채널, ADR-0002). rid는 응답을 짝짓는 요청 번호 */
 export type LauncherCommand =
   | { type: 'quit' }
@@ -38,7 +39,9 @@ export type LauncherCommand =
   /** 시험용: 클립보드 글자 */
   | { type: 'clipboard' }
   /** 찾기 상태(시험·진단용, 카드 20261128-find-zoom): 찾는 중인지, 이번 실행에서 찾기를 한 탭 종류 */
-  | { type: 'findState' };
+  | { type: 'findState' }
+  /** 확장 목록과 상태(시험·진단용, 카드 20261128-ext-hiding) */
+  | { type: 'extensions' };
 
 export type LauncherToBrowser = LauncherCommand & { rid?: number };
 
@@ -53,7 +56,7 @@ export type BrowserReply =
   | { type: 'windows'; windows: WindowInfo[] }
   | { type: 'sessions'; sessionIds: string[] }
   /** view: 사람 탭을 보는 중이면 human, 세션을 보는 중이면 session(그 세션에 탭이 없으면 targetId 없음) */
-  | { type: 'shownTab'; view: 'human' | 'session'; sessionId?: string; targetId?: string; exposed: Rect[]; content: { width: number; height: number }; focusedSession: string | null; focusedUi: boolean; windowFocused: boolean; offscreenFocusCount: number }
+  | { type: 'shownTab'; view: 'human' | 'session'; sessionId?: string; targetId?: string; /** 내 탭을 볼 때 내 탭 view가 보이는지(확장 화면을 열면 false) */ humanTabShown?: boolean; exposed: Rect[]; content: { width: number; height: number }; focusedSession: string | null; focusedUi: boolean; windowFocused: boolean; offscreenFocusCount: number }
   /** badge: Dock 배지에 보인 기다리는 승인 수, notices: 띄운 승인 알림 수 */
   | { type: 'attention'; badge: number; notices: number; bounces: number; noticeFailures: number }
   /** roles: 앱 메뉴 항목 역할(소문자) */
@@ -72,6 +75,7 @@ export type BrowserReply =
    * 세션 묶음이면 session, 차례대로 같은 것은 한 번), cleared: 찾던 탭에 stopFindInPage('clearSelection')를 부른 횟수
    */
   | { type: 'findState'; active: boolean; searched: ('human' | 'session' | 'other')[]; cleared: number }
+  | { type: 'extensions'; items: ExtensionView[] }
   | { type: 'sessionCreated'; sessionId: string; targetId: string }
   | { type: 'tabCreated'; targetId: string }
   | { type: 'done' }

@@ -4,7 +4,7 @@ import { isHumanUiUrl } from './humanUiGuard';
 import { join } from 'node:path';
 import { TabStrip } from './tabStrip';
 import { SHARED_PARTITION } from '../shared/constants';
-import type { FindView, HumanCommand, HumanToolbarState, SessionView } from '../shared/tabState';
+import type { ExtensionView, FindView, HumanCommand, HumanToolbarState, ScreenName, SessionView } from '../shared/tabState';
 import type { ApprovalView } from '../shared/approval';
 import type { ContentArea } from './agentSession';
 import type { Rect } from '../shared/ipc';
@@ -85,6 +85,8 @@ export interface HumanWindow {
   sessionRightClick(sessionId: string, contents: Electron.WebContents, x: number, y: number): void;
   /** 찾기 상태(시험 진단 findState, 카드 20261128-find-zoom) */
   findState(): { active: boolean; searched: ('human' | 'session' | 'other')[]; cleared: number };
+  /** 확장 화면의 카드를 다시 그린다(카드 20261128-ext-hiding E2·E3) */
+  showExtensions(rows: ExtensionView[]): void;
 }
 
 export interface HumanWindowEvents {
@@ -110,6 +112,11 @@ export interface HumanWindowEvents {
   themeMenu(x: number, y: number): void;
   /** 창 안 좌표에 팝업 메뉴를 띄운다(오른쪽 클릭 메뉴) */
   popupMenu(items: MenuItemConstructorOptions[], x: number, y: number): void;
+  /** 확장 화면의 조작(카드 20261128-ext-hiding E2·E3). 더하기는 폴더 고르기 창을 띄운다 */
+  extensionAdd(): void;
+  extensionToggle(path: string, on: boolean): void;
+  extensionReload(path: string): void;
+  extensionRemove(path: string): void;
 }
 
 /** 따라 보기 설정을 읽고 남기는 곳(프로필의 settings.json) */
@@ -429,9 +436,10 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     if (sessionId !== null && !sessions.has(sessionId)) return;
     if (viewing !== null && viewing !== sessionId) closeSessionDevTools(viewing); // 보던 세션을 떠나면 그 세션 탭의 개발자도구를 닫는다(D2)
     if (sessionId !== null) closeFind(); // 세션을 보면 찾기를 닫는다(F2)
+    if (sessionId !== null && screen !== null) { screen = null; sendScreen(); } // 화면은 내 탭 자리 것이다
     if (viewing !== null) sessions.get(viewing)?.setShown(false);
     viewing = sessionId;
-    if (sessionId === null) tabs.setShown(true);
+    if (sessionId === null) tabs.setShown(screen === null);
     else {
       tabs.setShown(false);
       sessions.get(sessionId)?.setShown(true);
@@ -439,6 +447,29 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     restack();
     sendToolbar();
     sendSessions();
+  };
+
+  /**
+   * 내 탭 자리에 그리는 화면(확장 프로그램, DOC-03-UI SCR-18, D-12). 웹 탭(내부 페이지)이 아니라 사람 창 UI가 그린다:
+   * 그동안 내 탭 view만 숨긴다(보이지 않는 세션 탭의 구석 1px 그리기는 그대로). 세션을 보는 중이면 내 탭으로 돌아와서 연다
+   */
+  let screen: ScreenName | null = null;
+  const sendScreen = () => { if (!win.isDestroyed()) win.webContents.send('human:screen', screen); };
+  const openScreen = (name: ScreenName) => {
+    if (viewing !== null) { setFollow(false); setViewing(null); }
+    closeFind();
+    screen = name;
+    tabs.setShown(false);
+    restack();
+    sendScreen();
+  };
+  const closeScreen = () => {
+    if (screen === null) return;
+    screen = null;
+    tabs.setShown(viewing === null);
+    restack();
+    sendScreen();
+    sendToolbar();
   };
 
   const onCommand = (event: Electron.IpcMainEvent, c: HumanCommand) => {
@@ -466,7 +497,14 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       case 'find': return typeof c.text === 'string' && viewing === null ? findIn(c.text, c.forward !== false, c.next === true) : undefined;
       case 'findClose': return closeFind();
       case 'zoomReset': return changeZoom(0);
+      case 'screen': return c.name === 'extensions' ? openScreen(c.name) : closeScreen();
+      case 'extensionAdd': return events.extensionAdd();
+      case 'extensionToggle': return typeof c.path === 'string' ? events.extensionToggle(c.path, c.on === true) : undefined;
+      case 'extensionReload': return typeof c.path === 'string' ? events.extensionReload(c.path) : undefined;
+      case 'extensionRemove': return typeof c.path === 'string' ? events.extensionRemove(c.path) : undefined;
     }
+    // 화면을 연 채 탭을 누르거나 새 탭·이동이면 화면을 닫고 내 탭으로 돌아온다
+    if (screen !== null && ['activate', 'newTab', 'navigate', 'close'].includes(c.cmd)) closeScreen();
     if (viewing !== null) {
       // 세션을 보는 중에는 읽기 전용이다(E3). 탭 막대에서 보는 탭을 고르는 것만 된다. 주인의 활성 탭은 바꾸지 않는다.
       if (c.cmd === 'activate') sessions.get(viewing)?.display(c.id);
@@ -503,6 +541,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   };
   const openUrl = (url: string, newTab: boolean) => {
     if (viewing !== null) { setFollow(false); setViewing(null); }
+    closeScreen();
     if (newTab || tabs.state().activeId === null) tabs.newTab(url);
     else tabs.navigate(url);
   };
@@ -513,6 +552,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   };
   const toast = (text: string) => { if (!win.isDestroyed()) win.webContents.send('human:toast', text); };
   const runTab = (a: TabAction) => {
+    if (a === 'manageExtensions') return openScreen('extensions');
+    if (screen !== null && a !== 'focusAddress' && a !== 'devtools') closeScreen();
     // 새 탭·닫은 탭 다시 열기는 세션을 보는 중이어도 내 탭으로 돌아와서 한다(Chrome에서 새 탭은 언제나 된다)
     if (a === 'newTab' || a === 'reopenTab') {
       if (viewing !== null) { setFollow(false); setViewing(null); }
@@ -563,8 +604,15 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     lastTheme = mode;
     if (!win.isDestroyed()) win.webContents.send('human:theme', mode);
   };
+  let lastExtensions: ExtensionView[] = [];
+  const showExtensions = (rows: ExtensionView[]) => {
+    lastExtensions = rows;
+    if (!win.isDestroyed()) win.webContents.send('human:extensions', rows);
+  };
   win.webContents.on('did-finish-load', () => {
     sendToolbar();
+    sendScreen();
+    win.webContents.send('human:extensions', lastExtensions);
     sendSessions();
     win.webContents.send('human:approvals', lastApprovals);
     if (lastTheme) win.webContents.send('human:theme', lastTheme);
@@ -622,6 +670,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     restack,
     tabFocused,
     sessionRightClick,
+    showExtensions,
     findState: () => {
       // 부른 탭이 어느 묶음에 있는지로 가른다(코드가 세션 탭에 찾으면 session으로 드러난다)
       const kind = (id: number) => (tabs.webContentsIds.includes(id) ? 'human' as const

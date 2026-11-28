@@ -36,6 +36,16 @@
   </div>
   <div id="zoom-notice" hidden role="status"><span class="pct"></span> · <button type="button" class="reset">재설정</button></div>
   <p id="view-empty" hidden>이 세션에 열린 탭이 없습니다</p>
+  <!-- 내 탭 자리 화면(DOC-03-UI SCR-18, D-12): 내 탭 view를 숨기고 여기에 그린다 -->
+  <section id="screen" hidden aria-label="확장 프로그램">
+    <div class="screen-body">
+      <header><h1>확장 프로그램</h1><button type="button" id="ext-add">＋ 폴더에서 추가…</button><button type="button" class="screen-close" title="닫기 (Esc)" aria-label="닫기">✕</button></header>
+      <p class="ext-warn">직접 만든 확장(압축 푼 폴더)만 넣습니다. 확장은 <b>내 탭과 에이전트 탭 모두</b>에서 돕니다. 에이전트는 확장을 보거나 쓸 수 없습니다. 도구 막대 버튼·팝업은 지원하지 않습니다.</p>
+      <div id="ext-list"></div>
+      <p class="ext-empty" hidden>추가한 확장이 없습니다</p>
+      <p class="ext-note">끄거나 지워도 이미 열린 페이지에 들어간 스크립트는 그 페이지를 새로고침할 때까지 남습니다.</p>
+    </div>
+  </section>
   <aside id="panel" aria-label="에이전트 세션">
     <section id="update" hidden aria-live="polite">
       <div class="what"><span id="update-text"></span></div>

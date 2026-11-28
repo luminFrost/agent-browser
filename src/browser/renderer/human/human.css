@@ -171,3 +171,30 @@ body.viewing .tab .close { display: none; }
 #zoom-notice { position: fixed; z-index: 2; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); box-shadow: 0 2px 8px #0003; font-size: 13px; white-space: nowrap; }
 #zoom-notice[hidden] { display: none; }
 #zoom-notice .reset { border: 0; padding: 0; background: none; color: var(--session); font: inherit; cursor: pointer; }
+
+/* 내 탭 자리 화면(카드 20261128-ext-hiding E1, DOC-03-UI SCR-18): 내 탭 view를 숨기고 탭 아래 ~ 패널 앞을 채운다. 사람 창 UI 변수만 쓴다 */
+#screen { position: fixed; top: var(--toolbar-height); left: 0; right: var(--panel-width); bottom: 0; overflow-y: auto; background: var(--panel); }
+#screen[hidden] { display: none; }
+#screen .screen-body { max-width: 760px; margin: 0 auto; padding: 24px 28px; }
+#screen header { display: flex; align-items: center; gap: 12px; }
+#screen h1 { flex: 1; margin: 0; font-size: 20px; }
+#screen button { height: 30px; padding: 0 12px; border: 1px solid var(--button-line); border-radius: 6px; background: var(--card); color: inherit; font: inherit; }
+#screen button:hover { background: var(--hover); }
+#screen #ext-add { font-weight: 600; }
+#screen .screen-close { width: 30px; padding: 0; border: 0; background: none; font-size: 16px; }
+#screen .ext-warn { margin: 12px 0 0; padding: 10px 14px; border-left: 4px solid var(--warn); border-radius: 6px; background: var(--warn-tint); font-size: 12.5px; }
+#screen .ext-card { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin-top: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+#screen .ext-card .name { font-size: 15px; font-weight: 600; }
+#screen .ext-card .version { margin-left: 4px; font-size: 12px; color: var(--muted); }
+#screen .ext-card .state { margin-left: 6px; padding: 1px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; }
+#screen .ext-card .state.loaded { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+#screen .ext-card .state.disabled { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
+#screen .ext-card .state.error { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+#screen .ext-card .toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+#screen .ext-card .path { grid-column: 1 / 3; font: 12px ui-monospace, monospace; color: var(--muted); word-break: break-all; }
+#screen .ext-card .error-text { grid-column: 1 / 3; font-size: 12px; color: var(--danger); }
+#screen .ext-card .actions { grid-column: 1 / 3; display: flex; gap: 8px; margin-top: 4px; }
+#screen .ext-card .actions button { height: 28px; padding: 0 10px; }
+#screen .ext-card .remove { color: var(--danger); }
+#screen .ext-empty, #screen .ext-note { margin-top: 14px; font-size: 12px; color: var(--muted); }
+#screen .ext-empty[hidden] { display: none; }

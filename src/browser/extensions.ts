@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import type { ExtensionView } from '../shared/tabState';
 
 /**
  * 직접 만든 확장(F-BR-12, 카드 20261128-ext-hiding, DOC-02-FS 16장 3절). 사람이 고른 압축 푼 폴더를 persist:shared에
@@ -11,14 +12,8 @@ export const EXTENSIONS_FILE_NAME = 'extensions.json';
 const MANIFEST = 'manifest.json';
 
 export interface ExtensionEntry { path: string; enabled: boolean }
-export type ExtensionState = 'loaded' | 'disabled' | 'error';
-export interface ExtensionRow extends ExtensionEntry {
-  state: ExtensionState;
-  id?: string;
-  name?: string;
-  version?: string;
-  error?: string;
-}
+/** 화면·진단에 보이는 항목(DOC-04-API 7장 extensions) */
+export type ExtensionRow = ExtensionView;
 
 /** Electron session.extensions 중 쓰는 것 */
 export interface ExtensionLoader {

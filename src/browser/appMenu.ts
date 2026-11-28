@@ -15,7 +15,7 @@ export interface UpdateMenu { check(): void }
 /** 탭 단축키 동작(카드 20261125-tab-usability K2). selectTab은 1~8번째 또는 마지막 */
 export type TabAction = 'newTab' | 'reopenTab' | 'duplicateTab' | 'closeTab' | 'focusAddress' | 'reload' | 'back' | 'forward'
   | 'nextTab' | 'prevTab' | 'toggleBookmark' | 'importBookmarksFile' | 'exportBookmarksFile' | 'newBookmarkFolder' | 'devtools'
-  | 'find' | 'findNext' | 'findPrev' | 'zoomIn' | 'zoomOut' | 'zoomReset' | { selectTab: number | 'last' };
+  | 'find' | 'findNext' | 'findPrev' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'manageExtensions' | { selectTab: number | 'last' };
 /** 메뉴의 탭 동작을 부를 곳(사람 창) */
 export interface TabMenu { run(action: TabAction): void }
 /** 메뉴 "북마크" 아래 목록과 고를 때 부를 곳(카드 20261125-bookmarks) */
@@ -116,6 +116,8 @@ export function appMenuTemplate(
   };
   // 창 닫기는 ⇧⌘W(⌘W는 탭 닫기)
   const closeWindow: MenuItemConstructorOptions = { role: 'close', label: '창 닫기', accelerator: 'CmdOrCtrl+Shift+W' };
+  // 직접 만든 확장(카드 20261128-ext-hiding E1): Chrome macOS의 "창 > 확장 프로그램" 자리
+  const manageExtensions: MenuItemConstructorOptions = { id: 'manage-extensions', label: '확장 프로그램…', click: () => tabs.run('manageExtensions') };
   const checkUpdate: MenuItemConstructorOptions = { id: UPDATE_CHECK_MENU_ID, label: '업데이트 확인…', click: () => update.check() };
   const edit: MenuItemConstructorOptions = {
     label: '편집',
@@ -159,7 +161,7 @@ export function appMenuTemplate(
       view,
       bookmarkMenu,
       tabMenu,
-      { label: '창', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, closeWindow] },
+      { label: '창', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, closeWindow, { type: 'separator' }, manageExtensions] },
     ];
   }
   return [
@@ -168,6 +170,6 @@ export function appMenuTemplate(
     view,
     bookmarkMenu,
     tabMenu,
-    { label: '창', submenu: [{ role: 'minimize' }, closeWindow] },
+    { label: '창', submenu: [{ role: 'minimize' }, closeWindow, { type: 'separator' }, manageExtensions] },
   ];
 }
