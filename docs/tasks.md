@@ -78,8 +78,8 @@ E1~E3·H1·H3는 aa5d72e·342d112·4913b9d에서 끝남(검증 2회 PASS). 아�
 | # | 작업 | 바꿀 파일 | 인수 사례 | 확인 명령 | 완료 |
 |---|---|---|---|---|---|
 | D1 | 세션 동안 확장 내리기(실패 시험 먼저): ExtensionManager suspend·resume, 세션 만들기 전 내리기·실패면 거부, 마지막 세션 뒤 다시 읽기, 알림·카드 | `src/browser/extensions.ts`(+test), `main.ts`, `shared/tabState.ts`, `renderer/human/human.ts`, `tests/e2e/extensionUnload.spec.ts` | U1~U6 | 단위 + `extensionUnload.spec` | [x] |
-| D2 | CDP 숨김 거르기 지우기(감시 세션·문맥 기록·이벤트 거르기), 승인된 시험 지우기·고치기. 확장 주소 대상 막기는 남김 | `src/launcher/cdp/contexts.ts`(삭제), `router.ts`, `connection.ts`, 시험 | U7·U8 | `npm test` | [ ] |
-| D3 | 기록: ADR-0012 결정 3·4, README, spec.md, 설계 문서 사본 | 문서 | U10 | 대조 | [ ] |
+| D2 | CDP 숨김 거르기 지우기(감시 세션·문맥 기록·이벤트 거르기), 승인된 시험 지우기·고치기. 확장 주소 대상 막기는 남김 | `src/launcher/cdp/contexts.ts`(삭제), `router.ts`, `connection.ts`, 시험 | U7·U8 | `npm test` | [x] (드러난 경합 고침: 따라 보기가 막 만든 탭의 빈 주소→about:blank를 이동으로 봄) |
+| D3 | 기록: ADR-0012 결정 3·4, README, spec.md, 설계 문서 사본 | 문서 | U10 | 대조 | [x] (확장 화면 안내 문구도 새 방식으로) |
 
 ## 가벼운 경로 작업 (정본은 카드 `.aif/tasks/<ID>/card.md`, 기록은 `docs/aif/tasks/`)
 | 작업 | 내용 | PR | 상태 |
