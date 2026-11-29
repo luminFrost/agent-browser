@@ -195,8 +195,10 @@ const creatingSessions = new Set<string>();
  * 브라우저가 그 뒤 세션을 만들면 아무도 모르는 세션이 남아 확장이 계속 내려진다(검증 1회차)
  */
 const cancelledSessions = new Set<string>();
-/** 마지막 에이전트 세션이 끝나면 내려 둔 확장을 다시 읽는다(U2) */
-const resumeExtensionsIfIdle = () => { if (agents.size === 0 && creatingSessions.size === 0) void extensions?.resume(); };
+/** 끝났지만 탭이 아직 다 없어지지 않은 세션: 그동안은 다시 읽지 않는다(후속 C6, 검증 1회차: 여러 세션이 겹쳐 닫힐 때) */
+const closingSessions = new Set<string>();
+/** 마지막 에이전트 세션이 끝나고 그 탭이 다 없어지면 내려 둔 확장을 다시 읽는다(U2·C6) */
+const resumeExtensionsIfIdle = () => { if (agents.size === 0 && creatingSessions.size === 0 && closingSessions.size === 0) void extensions?.resume(); };
 /** 확장 폴더: 사람이 창에서 고른 것. 시험은 창 대신 AGENT_BROWSER_EXTENSION_DIR을 준다 */
 const pickExtensionDir = async (): Promise<string | undefined> => {
   if (process.env.AGENT_BROWSER_EXTENSION_DIR) return process.env.AGENT_BROWSER_EXTENSION_DIR;
@@ -432,8 +434,6 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
         resumeExtensionsIfIdle();
         return { type: 'error', message: cancelled ? '세션을 만드는 중에 런처가 거뒀다' : '사람 창이 없다' };
       }
-      // 알림은 세션을 실제로 만들 때만(거둔 세션·창 없음에는 띄우지 않는다, 후속 C5)
-      if (down > 0) human.toast(`에이전트 세션이 붙어 있는 동안 확장 프로그램 ${down}개를 내려 둡니다. 세션이 모두 끝나면 다시 켭니다.`);
       if (m.label !== undefined) labels.set(m.sessionId, m.label);
       const host = human;
       let agent: AgentSession;
@@ -446,14 +446,18 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
         tabClosing: (contentsId) => approvals.cancelContents(contentsId),
         tabAdded: (sessionId, targetId) => send({ type: 'tabAdded', sessionId, targetId }),
         tabRemoved: (sessionId, targetId) => send({ type: 'tabRemoved', sessionId, targetId }),
-        closed: (sessionId, gone) => {
+        closed: (sessionId, closedTabsGone) => {
+          // 시험용(후속 검증 1회차): 이름이 slow-close인 세션의 탭 없어짐을 늦춘다. 사람이 쓰는 앱에는 이 변수가 없다
+          const slowMs = labels.get(sessionId) === 'slow-close' ? Number(process.env.AGENT_BROWSER_TEST_GONE_DELAY_MS ?? 0) : 0;
+          const gone = slowMs > 0 ? closedTabsGone.then(() => new Promise<void>((r) => setTimeout(r, slowMs))) : closedTabsGone;
           agents.delete(sessionId);
           agentInput.clear(sessionId);
           labels.delete(sessionId);
           host.removeSession(sessionId);
           send({ type: 'sessionClosed', sessionId }); // 사람이 패널에서 멈춘 경우도 런처가 세션을 끝낸다(R9)
           refreshPanel();
-          void gone.then(resumeExtensionsIfIdle); // 세션 탭이 다 없어진 뒤 다시 읽는다(후속 C6)
+          closingSessions.add(sessionId);
+          void gone.then(() => { closingSessions.delete(sessionId); resumeExtensionsIfIdle(); }); // 세션 탭이 다 없어진 뒤 다시 읽는다(후속 C6)
         },
         layoutChanged: () => host.restack(),
         tabFocused: (view) => host.tabFocused(view),
@@ -470,6 +474,8 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       }
       agents.set(m.sessionId, agent);
       creatingSessions.delete(m.sessionId);
+      // 알림은 세션을 실제로 만든 뒤에만(거둔 세션·창 없음·만들기 실패에는 띄우지 않는다, 후속 C5)
+      if (down > 0) host.toast(`에이전트 세션이 붙어 있는 동안 확장 프로그램 ${down}개를 내려 둡니다. 세션이 모두 끝나면 다시 켭니다.`);
       host.addSession(m.sessionId, agent.tabs);
       refreshPanel();
       const targetId = await agent.ready; // 첫 탭의 tabAdded가 sessionCreated보다 먼저 가게 한다

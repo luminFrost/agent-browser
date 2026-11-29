@@ -337,3 +337,66 @@ describe('확장 내리기 후속(spec-ext-unload-followups C2·C3·C4)', () => 
     expect(JSON.parse(readFileSync(join(prof, EXTENSIONS_FILE_NAME), 'utf8')).extensions).toEqual([{ path: a, enabled: true }]);
   });
 });
+
+describe('확장 내리기 후속 검증 1회차(C2 다시 읽기·C3 되돌리기·C4 Electron)', () => {
+  it('C4: 먼저 있던 줄이 꺼져 있으면, 다시 읽을 때 같은 확장의 새 줄을 지우고 Electron에서도 뺀다(카드 "꺼짐"인데 도는 일이 없다)', async () => {
+    const root = profile();
+    const a = extDir(root, 'same5');
+    const b = join(root, 'copy5');
+    mkdirSync(b);
+    writeFileSync(join(b, 'manifest.json'), readFileSync(join(a, 'manifest.json')));
+    const loader = fakeLoader();
+    const m = new ExtensionManager(loader, profile(), () => undefined);
+    await m.add(a);
+    await m.setEnabled(a, false);
+    await m.suspend();
+    await m.add(b);
+    await m.resume();
+    expect(m.rows()).toEqual([expect.objectContaining({ path: a, enabled: false, state: 'disabled' })]);
+    expect(loader.loaded.size).toBe(0);
+  });
+
+  it('C2: 사람이 "다시 읽기"를 눌렀는데 읽지 못해도 켜기는 그대로이고 파일에도 켜짐으로 남는다', async () => {
+    const root = profile();
+    const dir = extDir(root, 'r2');
+    const prof = profile();
+    const loader = fakeLoader();
+    const m = new ExtensionManager(loader, prof, () => undefined);
+    await m.add(dir);
+    loader.loadExtension = vi.fn(async () => { throw new Error('잠깐 못 읽음'); });
+    await m.reload(dir);
+    expect(m.rows()[0]).toEqual(expect.objectContaining({ enabled: true, state: 'error' }));
+    expect(JSON.parse(readFileSync(join(prof, EXTENSIONS_FILE_NAME), 'utf8')).extensions).toEqual([{ path: dir, enabled: true }]);
+  });
+
+  it('C3: 내리기 실패 뒤 되돌리며 다시 읽기도 실패하면, 켜기는 그대로 남아 다음 조작으로 꺼짐이 저장되지 않는다', async () => {
+    const root = profile();
+    const dir = extDir(root, 'r3');
+    const prof = profile();
+    const loader = fakeLoader();
+    const m = new ExtensionManager(loader, prof, () => undefined);
+    await m.add(dir);
+    const real = loader.removeExtension;
+    loader.removeExtension = vi.fn((id: string) => { real(id); throw new Error('뺐지만 예외'); });
+    loader.loadExtension = vi.fn(async () => { throw new Error('되돌리기도 실패'); });
+    await expect(m.suspend()).rejects.toThrow('뺐지만 예외');
+    expect(m.rows()[0]).toEqual(expect.objectContaining({ enabled: true, state: 'error' }));
+    await m.add(extDir(root, 'other3')).catch(() => undefined);
+    expect(JSON.parse(readFileSync(join(prof, EXTENSIONS_FILE_NAME), 'utf8')).extensions[0]).toEqual({ path: dir, enabled: true });
+  });
+
+  it('C2: 다음 내리기 때 오류였던 켜진 줄도 "내려 둠"이 된다(다시 읽을 때 다시 시도)', async () => {
+    const root = profile();
+    const dir = extDir(root, 'r4');
+    const loader = fakeLoader();
+    const m = new ExtensionManager(loader, profile(), () => undefined);
+    await m.add(dir);
+    await m.suspend();
+    const real = loader.loadExtension;
+    loader.loadExtension = vi.fn(async () => { throw new Error('x'); });
+    await m.resume();
+    loader.loadExtension = real;
+    await m.suspend();
+    expect(m.rows()[0].state).toBe('suspended');
+  });
+});

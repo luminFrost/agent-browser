@@ -19,6 +19,7 @@ test.afterEach(async () => {
   delete process.env.AGENT_BROWSER_EXTENSION_LOAD_DELAY_MS;
   delete process.env.AGENT_BROWSER_EXTENSION_REMOVE_FAIL;
   delete process.env.AGENT_BROWSER_TEST_SESSION_THROW;
+  delete process.env.AGENT_BROWSER_TEST_GONE_DELAY_MS;
   await app?.stop();
   app = undefined;
 });
@@ -219,4 +220,26 @@ test('T2: 내리기에 실패하면 런처 기록(묶은 앱의 launcher.log로 
     proc.kill('SIGINT');
     await new Promise((r) => proc.once('exit', r));
   }
+});
+
+test('C6-여럿: 먼저 멈춘 세션의 탭이 늦게 없어지면, 뒤 세션이 먼저 끝나도 그 탭이 없어질 때까지 다시 읽지 않는다(후속 검증 1회차)', async () => {
+  process.env.AGENT_BROWSER_TEST_GONE_DELAY_MS = '3000'; // 시험용: 이름이 slow-close인 세션의 탭 없어짐을 늦춘다
+  const { a } = await launchWithExtension();
+  const { port, token } = JSON.parse(readFileSync(a.controlFile, 'utf8')) as { port: number; token: string };
+  const slow = await (await fetch(`http://127.0.0.1:${port}/sessions?label=slow-close`, { method: 'POST', headers: { authorization: `Bearer ${token}` } })).json() as SessionInfo;
+  const fast = await createSession(a);
+  await a.stopSession(slow.id);
+  await a.stopSession(fast.id);
+  await sleep(1200);
+  expect((await rows(a)).map((r) => r.state), '늦게 닫히는 세션 탭이 남아 있는 동안').toEqual(['suspended']);
+  await waitFor(async () => (await rows(a))[0]?.state === 'loaded', '그 뒤 다시 읽음', 10_000);
+});
+
+test('C5-예외: 세션을 만들다 실패하면 "내려 둡니다" 알림이 뜨지 않는다(후속 검증 1회차)', async () => {
+  process.env.AGENT_BROWSER_TEST_SESSION_THROW = '1';
+  const { a } = await launchWithExtension();
+  await recordToasts(a);
+  await expect(createSession(a)).rejects.toThrow(/세션 생성 실패/);
+  await waitFor(async () => (await rows(a))[0]?.state === 'loaded', '확장이 다시 켜짐', 10_000);
+  expect((await toasts(a)).filter((x) => x.includes('내려 둡니다'))).toEqual([]);
 });

@@ -99,7 +99,7 @@ export class ExtensionManager {
         // 반쯤 내린 채 남기지 않는다: 목록에서 켜져 있던 것 가운데 지금 Electron에 없는 것은 모두 다시 읽는다
         // (removeExtension이 실제로 뺀 뒤 예외를 내도 removed에 들지 않으므로, 실제 상태와 비교한다 — 후속 C3)
         const now = new Set(this.loader.getAllExtensions().map((x) => x.id));
-        for (const row of this.list) if (row.state === 'loaded' && row.id && !now.has(row.id)) await this.load(row);
+        for (const row of this.list) if (row.state === 'loaded' && row.id && !now.has(row.id)) await this.loadKeepingEnabled(row);
         this.changed(false);
         throw error instanceof Error ? error : new Error(`확장 프로그램 ${left}개를 내리지 못했다`);
       }
@@ -116,16 +116,20 @@ export class ExtensionManager {
     return this.run(async () => {
       if (!this.suspended) return;
       this.suspended = false;
-      for (const row of this.list) {
-        if (!row.enabled) continue;
-        await this.load(row);
-        // 다시 읽기 실패는 일시적일 수 있다(폴더가 잠깐 없음): 켜기는 그대로 두고 오류만 보인다. 다음에 다시 시도한다(후속 C2)
-        if (row.state === 'error') row.enabled = true;
-      }
-      // 내려 둔 동안 같은 확장을 다른 폴더로 더했으면 id를 이제 안다: 먼저 있던 줄만 남긴다(후속 C4, E3 "같은 확장 id는 하나만")
-      const seen = new Set<string>();
+      for (const row of this.list) if (row.enabled) await this.loadKeepingEnabled(row);
+      // 내려 둔 동안 같은 확장을 다른 폴더로 더했으면 id를 이제 안다: 먼저 있던 줄만 남긴다(후속 C4, E3 "같은 확장 id는 하나만").
+      // 세션 밖 더하기와 같게, 남는 줄이 읽혀 있지 않으면 지우는 줄이 읽은 그 확장을 Electron에서 뺀다(카드 "꺼짐"인데 도는 일이 없게)
+      const kept = new Map<string, ExtensionRow>();
       const before = this.list.length;
-      this.list = this.list.filter((r) => { if (!r.id) return true; if (seen.has(r.id)) return false; seen.add(r.id); return true; });
+      this.list = this.list.filter((r) => {
+        if (!r.id) return true;
+        const first = kept.get(r.id);
+        if (!first) { kept.set(r.id, r); return true; }
+        if (r.state === 'loaded' && first.state !== 'loaded') {
+          try { this.loader.removeExtension(r.id); } catch { /* 이미 빠졌다 */ }
+        }
+        return false;
+      });
       this.changed(this.list.length !== before);
     });
   }
@@ -182,7 +186,7 @@ export class ExtensionManager {
       const row = this.find(path);
       if (!row) return;
       this.unload(row);
-      await this.load(row);
+      await this.loadKeepingEnabled(row); // 다시 읽기를 눌러 실패해도 켜기는 그대로(후속 C2)
       this.changed(true);
     });
   }
@@ -217,6 +221,15 @@ export class ExtensionManager {
     } catch (e) {
       this.fail(row, errorText(e));
     }
+  }
+
+  /**
+   * 켜져 있던 확장을 다시 읽는다(세션 뒤·다시 읽기·내리기 되돌리기). 실패는 일시적일 수 있으므로(폴더가 잠깐 없음)
+   * 켜기는 그대로 두고 오류만 보인다. 다음에 다시 시도한다(후속 C2·C3). 켤 때 읽기·더하기의 실패는 그대로 꺼짐이다(E3)
+   */
+  private async loadKeepingEnabled(row: ExtensionRow): Promise<void> {
+    await this.load(row);
+    if (row.state === 'error') row.enabled = true;
   }
 
   /** 내려 둔 동안: 읽지 않고 켜진 것으로만 둔다. 이름·버전은 manifest에서 읽어 카드에 보인다 */
