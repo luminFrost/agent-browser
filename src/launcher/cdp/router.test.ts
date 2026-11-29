@@ -130,3 +130,53 @@ describe('Router (확장 숨김 검증 1회차 Major-1: 확장 출처 자식 대
     expect(a.got.length).toBe(before);
   });
 });
+
+describe('Router (spec-ext-hiding H4·H5·F3: 확장 주소 대상과 자식 감시)', () => {
+  const ownedPage = () => {
+    const pipe = new FakePipe();
+    const router = new Router(pipe as unknown as CdpPipe);
+    const a = fakeConn('A');
+    router.forward(a.conn, { id: 1, method: 'Target.attachToTarget', params: { targetId: 'P', flatten: true } });
+    pipe.emitBrowser(attachedEvent('PS', 'P'));
+    return { pipe, router, a };
+  };
+  const detached = (pipe: FakePipe, sessionId: string) => pipe.calls.some((c) => c.method === 'Target.detachFromTarget' && c.params.sessionId === sessionId);
+
+  it('attach 사이에 확장 주소가 된 대상의 attachedToTarget은 주지 않고 런처가 뗀다. 그 detached도 알리지 않는다', () => {
+    const pipe = new FakePipe();
+    const router = new Router(pipe as unknown as CdpPipe);
+    const a = fakeConn('A');
+    router.forward(a.conn, { id: 1, method: 'Target.attachToTarget', params: { targetId: 'X', flatten: true } });
+    pipe.emitBrowser({ method: 'Target.attachedToTarget', params: { sessionId: 'XS', targetInfo: { targetId: 'X', type: 'page', title: '', url: 'chrome-extension://abc/frame.html' }, waitingForDebugger: false } });
+    expect(router.ownerOf('XS')).toBeUndefined();
+    expect(detached(pipe, 'XS')).toBe(true);
+    pipe.emitBrowser({ method: 'Target.detachedFromTarget', params: { sessionId: 'XS' } });
+    expect(a.got).toEqual([]);
+  });
+
+  it('자기 탭의 주 프레임이 확장 주소로 가기 시작하면 그 이벤트를 주지 않고 세션을 빼앗는다', () => {
+    const { pipe, router, a } = ownedPage();
+    const before = a.got.length;
+    pipe.emitBrowser({ sessionId: 'PS', method: 'Page.frameStartedNavigating', params: { frameId: 'P', url: 'chrome-extension://abc/frame.html', loaderId: 'L' } });
+    expect(router.ownerOf('PS')).toBeUndefined();
+    expect(detached(pipe, 'PS')).toBe(true);
+    expect(a.got.length).toBe(before);
+  });
+
+  it('자식 프레임이 확장 주소로 가는 Page 이벤트는 주지 않되 세션은 그대로다(확장 iframe은 따로 막힌다)', () => {
+    const { pipe, router, a } = ownedPage();
+    const before = a.got.length;
+    pipe.emitBrowser({ sessionId: 'PS', method: 'Page.frameNavigated', params: { frame: { id: 'F', parentId: 'P', url: 'chrome-extension://abc/frame.html' } } });
+    pipe.emitBrowser({ sessionId: 'PS', method: 'Network.requestWillBeSent', params: { requestId: 'r1', request: { url: 'chrome-extension://abc/x.png' } } });
+    expect(a.got.length).toBe(before);
+    expect(router.ownerOf('PS')).toBe(a.conn);
+    pipe.emitBrowser({ sessionId: 'PS', method: 'Network.requestWillBeSent', params: { requestId: 'r2', request: { url: 'http://127.0.0.1:1/x.png' } } });
+    expect(a.got.length).toBe(before + 1);
+  });
+
+  it('주지 않은 확장 주소의 가로챈 요청은 런처가 이어 보낸다(멈춘 채 남지 않게)', () => {
+    const { pipe } = ownedPage();
+    pipe.emitBrowser({ sessionId: 'PS', method: 'Fetch.requestPaused', params: { requestId: 'q1', request: { url: 'chrome-extension://abc/x.js' } } });
+    expect(pipe.calls.some((c) => c.method === 'Fetch.continueRequest' && c.params.requestId === 'q1')).toBe(true);
+  });
+});

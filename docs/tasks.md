@@ -62,6 +62,18 @@ T0 결과에 따라 T4·T12·T13의 방식이 바뀔 수 있다. 완료 기준�
 | I2 | 세션 탭을 사람 창 안에 둔다(별도 창 없음), 보기 대상 전환, 보이지 않는 세션도 그려지게 활성 탭을 창 구석에 비켜 두기 | `src/browser/tabStrip.ts`, `src/browser/agentSession.ts`(agentWindow.ts 대체), `src/browser/humanWindow.ts`, `src/browser/main.ts`, `src/shared/ipc.ts`, `src/shared/tabState.ts`, `src/launcher/app.ts`(listSessions), 사람 창 렌더러·preload | E1~E7 | `npm test` | [x] |
 | I3 | 안내 문구·문서·결정 기록 | `src/attach/attach.ts`(+test), `README.md`, `docs/setup.md`, `docs/spec.md`(R1·R9·R11 가리킴), `docs/adr/0009-sessions-in-human-window.md`, `tests/dist/packaged.spec.ts`(창 수 기대) | E8 | `npx vitest run src/attach`, 원문 확인 | [x] |
 
+## 20261128-ext-hiding (정본 `docs/spec-ext-hiding.md`, L)
+E1~E3·H1·H3는 aa5d72e·342d112·4913b9d에서 끝남(검증 2회 PASS). 아래는 재설계(2026-11-29 승인).
+| # | 작업 | 바꿀 파일 | 인수 사례 | 확인 명령 | 완료 |
+|---|---|---|---|---|---|
+| X1 | 실패 E2E 먼저: H2b(모르는·사라진·지난 프로세스 id → Chromium 문구), H4(확장이 자기 탭을 chrome-extension://로 옮김 → 다시 붙는 모든 길 막힘), H5(all_frames 콘텐츠 스크립트 + 웹 OOPIF, Runtime 끈 채 지난 id), H6(끊고 다시 붙은 뒤 다른 사이트). 시험 고정물에 all_frames·이동 신호 추가. 확인 필요 1·2(런처·에이전트 함께 autoAttach, 감시가 먼저 문맥을 받음)도 같은 시험에서 본다 | `tests/e2e/extensionHiding.spec.ts`, `tests/fixtures/extension/**`, `tests/fixtures/server.ts` | H2b·H4·H5·H6 (FAIL을 봄) | `npm run build && npx playwright test tests/e2e/extensionHiding.spec.ts` | [x] |
+| X2 | 문맥 기록을 "대상마다 런처 감시 세션 하나"로(단위 먼저): 에이전트 세션 출처 기록 없앰, 아는 확장 → 확장 문구 / 그 밖 → `Cannot find context with specified id`, 감시가 자식 대상(OOPIF·worker)에도 붙음(autoAttach, waitForDebuggerOnStart 끔), release 순서 | `src/launcher/cdp/contexts.ts`(+test), `router.ts`(+test), `connection.ts`, `types.ts` | H2a·H2b·H5·H6 | `npx vitest run src/launcher/cdp`, 위 E2E | [x] |
+| X3 | 확장 출처 대상 막기: attach·autoAttach 흉내·attachedToTarget·/devtools/page·json/list·getTargets·getTargetInfo·discover(targetInfoChanged → targetDestroyed) | `router.ts`, `connection.ts`, `endpoint.ts`(+test) | H4 | 위 E2E, 단위 | [x] |
+| X4 | 이벤트 더 거르기와 멈춤: Network·Page frame* 이벤트의 확장 주소(F3), 확장 프레임만 있는 Debugger.paused(F6) | `contexts.ts`(+test), `router.ts` | F3·F6 | 단위 + E2E | [ ] |
+| X5 | 실제 도구: chrome-devtools-mcp로 확장 켠 채 이동 중 wait_for·take_snapshot 성공 | `tests/e2e/extensionHiding.spec.ts` | H7 | E2E | [ ] |
+| X6 | 화면·시작 후속: Esc·✕ 닫기 E2E(F1), 행 상태·조작 줄 세우기(F2), 따라 보기 중 화면 유지(F4), 런처 ready가 확장 읽기를 기다리지 않음(F5), 화면 문구(F7) | `src/browser/extensions.ts`(+test), `main.ts`, `humanWindow.ts`, `renderer/human/**`, `tests/e2e/extensions.spec.ts` | F1·F2·F4·F5·F7 | 단위 + E2E | [ ] |
+| X7 | 기록: ADR-0012 승인(새 방식), 설계 문서 사본(SD·FS 16장 4절·API 5·6장), README, spec.md 범위 줄, progress | `docs/adr/0012-*.md`, `.aif/tasks/20261128-ext-hiding/ab-docs/*`, `README.md`, `docs/spec.md` | R1′ | 파일 대조, `npm run lint`, `npm test` | [ ] |
+
 ## 가벼운 경로 작업 (정본은 카드 `.aif/tasks/<ID>/card.md`, 기록은 `docs/aif/tasks/`)
 | 작업 | 내용 | PR | 상태 |
 |---|---|---|---|

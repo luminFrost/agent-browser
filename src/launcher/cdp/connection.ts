@@ -1,10 +1,10 @@
 import type WebSocket from 'ws';
 import type { CdpMessage } from '../cdpPipe';
-import { HIDDEN_CONTEXT_REASON, pinContext, refersToHiddenContext } from './contexts';
+import { checkContextUse, HIDDEN_CONTEXT_REASON, pinContext } from './contexts';
 import { browserLevelAction, matchesTargetFilter, sessionLevelBlockReason, type TargetFilterEntry } from './policy';
 import type { Router } from './router';
 import type { SessionScope } from './scope';
-import { blockedError, type ClientRequest } from './types';
+import { blockedError, CDP_SERVER_ERROR, type ClientRequest } from './types';
 import { isAgentNavigable } from '../../shared/url';
 
 /** 에이전트 입력 알림 번호(모든 연결에서 겹치지 않게) */
@@ -83,17 +83,30 @@ export class Connection {
     if (this.announced.delete(targetId)) this.sendToClient({ method: 'Target.targetDestroyed', params: { targetId } });
   }
 
-  /** 자기 탭의 targetInfoChanged·targetDestroyed (targetCreated는 소유권이 정해질 때 따로 보낸다) */
+  /**
+   * 자기 탭의 targetInfoChanged·targetDestroyed (targetCreated는 소유권이 정해질 때 따로 보낸다).
+   * 탭이 확장 주소가 되면 에이전트에게는 없어진 것으로 보이고(페이지 WebSocket은 끊는다), 웹 주소로 돌아오면 다시 생긴 것으로 보인다(H4)
+   */
   onTargetEvent(m: CdpMessage): void {
-    if (!this.discover || this.pinnedTargetId) return;
     const targetId = (m.params?.targetInfo as { targetId?: string } | undefined)?.targetId ?? (m.params?.targetId as string | undefined);
     if (!targetId) return;
-    if (m.method === 'Target.targetInfoChanged' && this.announced.has(targetId)) this.sendToClient(m);
-    if (m.method === 'Target.targetDestroyed') this.onTargetRemoved(targetId);
+    if (m.method === 'Target.targetInfoChanged' && this.router.isExtensionTarget(targetId)) {
+      if (targetId === this.pinnedTargetId) return this.close();
+      this.autoAttached.delete(targetId);
+      if (this.announced.delete(targetId)) this.sendToClient({ method: 'Target.targetDestroyed', params: { targetId } });
+      return;
+    }
+    if (this.pinnedTargetId) return;
+    if (m.method === 'Target.targetInfoChanged') {
+      if (this.announced.has(targetId)) this.sendToClient(m);
+      else this.announceCreated(targetId);
+      void this.attachOnBehalf(targetId);
+    }
+    if (m.method === 'Target.targetDestroyed' && this.discover) this.onTargetRemoved(targetId);
   }
 
   private announceCreated(targetId: string): void {
-    if (!this.discover || this.pinnedTargetId || this.announced.has(targetId)) return;
+    if (!this.discover || this.pinnedTargetId || this.announced.has(targetId) || this.router.isExtensionTarget(targetId)) return;
     const info = this.router.targetInfos.get(targetId);
     if (!info || !matchesTargetFilter(info.type, this.discover.filter)) return;
     this.announced.add(targetId);
@@ -102,7 +115,7 @@ export class Connection {
 
   /** autoAttach 흉내: 브라우저 수준 setAutoAttach를 넘기지 않고, 자기 탭에만 하나씩 붙는다(design.md) */
   private async attachOnBehalf(targetId: string): Promise<void> {
-    if (!this.autoAttach || this.autoAttached.has(targetId) || this.closed) return;
+    if (!this.autoAttach || this.autoAttached.has(targetId) || this.closed || this.router.isExtensionTarget(targetId)) return;
     const info = this.router.targetInfos.get(targetId);
     if (!info || !matchesTargetFilter(info.type, this.autoAttach.filter)) return;
     this.autoAttached.add(targetId);
@@ -132,6 +145,12 @@ export class Connection {
     try { this.scope.onBlocked?.(req.method, reason); } catch { /* 알림 쪽 오류는 무시 */ }
   }
 
+  /** 정책으로 막되 Chromium과 같은 오류로 답한다(도구가 그 문구로 재시도를 판단한다). --log-blocked에는 남긴다 */
+  private refuseLikeChromium(req: ClientRequest, message: string): void {
+    this.sendToClient({ id: req.id, error: { code: CDP_SERVER_ERROR, message }, ...(req.sessionId ? { sessionId: req.sessionId } : {}) });
+    try { this.scope.onBlocked?.(req.method, `보이지 않는 실행 문맥(${message})`); } catch { /* 알림 쪽 오류는 무시 */ }
+  }
+
   /** 실행 중 실패(정책 거부가 아님). onBlocked로 알리지 않는다 */
   private fail(req: ClientRequest, reason: string): void {
     this.sendToClient({ id: req.id, error: blockedError(reason), ...(req.sessionId ? { sessionId: req.sessionId } : {}) });
@@ -152,13 +171,14 @@ export class Connection {
     if (this.router.ownerOf(req.sessionId as string) !== this) return this.refuse(req, '이 연결의 세션이 아니다');
     const reason = sessionLevelBlockReason(req.method, req.params);
     if (reason) return this.refuse(req, reason);
-    // 확장 숨김(F-CP-10): 확장 문맥·그 객체·모르는 문맥을 가리키는 명령은 거부한다
+    // 확장 숨김(F-CP-10, spec-ext-hiding): 확장 문맥·그 객체는 확장 문구로, 런처 감시 세션이 지금 보지 않는 문맥은 Chromium 문구로 거부한다
     const contexts = this.router.contextsForSession(req.sessionId as string);
-    if (refersToHiddenContext(req.method, req.params ?? {}, contexts)) return this.refuse(req, HIDDEN_CONTEXT_REASON);
+    const refusal = checkContextUse(req.method, req.params ?? {}, contexts);
+    if (refusal?.kind === 'extension') return this.refuse(req, HIDDEN_CONTEXT_REASON);
+    if (refusal) return this.refuseLikeChromium(req, refusal.message);
     if (req.params) req = { ...req, params: pinContext(req.method, req.params, contexts) };
     if (req.method === 'Page.createIsolatedWorld') {
-      const source = req.sessionId as string;
-      return this.router.forward(this, req, (m) => { if (typeof m.result?.executionContextId === 'number') contexts.allow(source, m.result.executionContextId); });
+      return this.router.forward(this, req, (m) => { if (typeof m.result?.executionContextId === 'number') contexts.allowAgentWorld(m.result.executionContextId); });
     }
     if (req.method === 'Page.bringToFront') {
       // 앱 안의 탭 묶음은 Chromium의 탭 전환을 모른다. 그 탭을 세션의 활성 탭으로 먼저 바꿔, 사람이 보는 화면·따라 보기·패널이
@@ -189,13 +209,13 @@ export class Connection {
       case 'forward':
         return this.router.forward(this, req);
       case 'forwardOwnTarget':
-        if (params.targetId !== undefined && !this.scope.owns(params.targetId)) return this.refuse(req, '이 세션의 탭이 아니다');
+        if (params.targetId !== undefined && !this.router.visibleTo(this.scope, params.targetId)) return this.refuse(req, this.notVisible(params.targetId));
         return this.router.forward(this, req);
       case 'requireOwnTarget':
-        if (!this.scope.owns(params.targetId)) return this.refuse(req, '이 세션의 탭이 아니다');
+        if (!this.router.visibleTo(this.scope, params.targetId)) return this.refuse(req, this.notVisible(params.targetId));
         return this.router.forward(this, req);
       case 'attach':
-        if (!this.scope.owns(params.targetId)) return this.refuse(req, '이 세션의 탭이 아니다');
+        if (!this.router.visibleTo(this.scope, params.targetId)) return this.refuse(req, this.notVisible(params.targetId));
         if (params.flatten !== true) return this.refuse(req, 'flatten 모드(flatten: true)만 지원한다');
         return this.router.forward(this, req);
       case 'detach':
@@ -237,7 +257,12 @@ export class Connection {
     }
   }
 
+  /** 에이전트에게 보이는 자기 탭 정보(확장 주소인 탭은 뺀다) */
   ownTargetInfos() {
-    return [...this.scope.targets].map((id) => this.router.targetInfos.get(id)).filter((t) => t !== undefined);
+    return [...this.scope.targets].filter((id) => !this.router.isExtensionTarget(id)).map((id) => this.router.targetInfos.get(id)).filter((t) => t !== undefined);
+  }
+
+  private notVisible(targetId: unknown): string {
+    return this.scope.owns(targetId) ? '확장 프로그램 페이지인 탭에는 붙을 수 없다' : '이 세션의 탭이 아니다';
   }
 }

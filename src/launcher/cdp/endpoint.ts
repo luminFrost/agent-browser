@@ -63,6 +63,7 @@ export async function startSessionEndpoint(scope: SessionScope, router: Router, 
     }
     if (path === '/json/list' || path === '/json') {
       const pages = [...scope.targets]
+        .filter((id) => router.visibleTo(scope, id)) // 확장 주소가 된 탭은 목록에 없다(spec-ext-hiding H4)
         .map((id) => router.targetInfos.get(id))
         .filter((t) => t?.type === 'page')
         .map((t) => ({ description: '', id: t!.targetId, title: t!.title, type: t!.type, url: t!.url, webSocketDebuggerUrl: `${wsBase()}/page/${t!.targetId}` }));
@@ -76,7 +77,7 @@ export async function startSessionEndpoint(scope: SessionScope, router: Router, 
     const path = innerPath(req);
     const pageTarget = path?.startsWith('/devtools/page/') ? path.slice('/devtools/page/'.length) : undefined;
     const isBrowser = path === `/devtools/browser/${browserId}`;
-    if (!isBrowser && !(pageTarget && scope.owns(pageTarget))) {
+    if (!isBrowser && !(pageTarget && router.visibleTo(scope, pageTarget))) {
       socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
       return socket.destroy();
     }

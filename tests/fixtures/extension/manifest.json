@@ -19,7 +19,11 @@
       "js": [
         "cs.js"
       ],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "all_frames": true,
+      "exclude_matches": [
+        "*://*/nocs*"
+      ]
     }
   ],
   "web_accessible_resources": [

@@ -1,20 +1,29 @@
 import type { CdpMessage } from '../cdpPipe';
 
 /**
- * 확장 숨김(F-CP-10, ADR-0012). 확장 콘텐츠 스크립트의 실행 문맥은 에이전트 탭에서도 돈다(RK-15).
+ * 확장 숨김(F-CP-10, ADR-0012, docs/spec-ext-hiding.md). 확장 콘텐츠 스크립트의 실행 문맥은 에이전트 탭에서도 돈다(RK-15).
  * 에이전트가 그 문맥 id나 그 문맥의 객체 id를 쓰면 확장 권한(chrome.tabs 등)으로 사람 탭을 읽을 수 있다(RK-19).
- * 대상(탭)마다 문맥을 기록해, 숨길 문맥의 이벤트는 거르고 숨길 문맥·모르는 문맥을 쓰는 명령은 거부한다.
  *
- * 숫자 문맥 id는 렌더러 프로세스마다 새로 매겨진다(다른 사이트로 옮기면 겹친다). 그래서
- * - 기록은 출처(런처 감시 세션, 에이전트 세션)마다 따로 두고, 그 출처의 Destroyed·Cleared로 지운다(이벤트 순서는 출처 안에서만 보장된다)
- * - 런처가 감시하는 대상은 감시 세션이 지금 보고 있는 문맥만 허용한다
- * - Runtime.evaluate·callFunctionOn의 숫자 id는 감시 세션이 본 uniqueId로 바꿔 넘긴다(지난 프로세스의 id가 새 프로세스 문맥에 닿지 않게)
+ * 대상(page·웹 OOPIF·worker)마다 기록 하나를 두고, **런처 감시 세션만** 그 기록을 채운다(Runtime.enable).
+ * 허용 기준은 "감시 세션이 지금 보는 문맥 가운데 확장 출처가 아닌 것"이다. 에이전트 세션의 이벤트는 거르기만 하고 기록하지 않는다
+ * (연결이 끊겨도 남는 기록이 없다: 검증 2회차 C). 숫자 문맥 id는 렌더러 프로세스마다 새로 매겨지므로(다른 사이트로 옮기면 겹친다)
+ * 감시 세션의 executionContextsCleared로 지금 보는 문맥을 비운다.
+ *
+ * 거부는 둘로 나눈다(2026-11-29 사람 결정): 감시 세션이 확장 문맥으로 아는 것은 확장 문구, 그 밖에 지금 보이지 않는 것은
+ * Chromium과 같은 문구(puppeteer가 이 문구로 이동 중 재시도를 판단한다, 검증 2회차 D).
  */
 
 export const HIDDEN_CONTEXT_REASON = '확장 프로그램의 실행 문맥은 쓸 수 없다';
 
-/** 런처 감시 세션의 출처 이름 */
-export const WATCH_SOURCE = 'launcher';
+/** Chromium(V8)이 없는 문맥에 답하는 문구. 원본 Chromium의 답과 같은지 E2E가 대조한다(extensionHiding.spec H2b) */
+export const NO_CONTEXT_MESSAGE = 'Cannot find context with specified id';
+/** Chromium이 형식이 틀린 객체 id에 답하는 문구 */
+export const INVALID_OBJECT_MESSAGE = 'Invalid remote object id';
+/** 없는 문맥 id에 Chromium이 V8 문구와 다르게 답하는 명령(원본 Chromium에서 확인, extensionHiding.spec H2b) */
+const NO_CONTEXT_BY_METHOD: Record<string, string> = {
+  'DOM.resolveNode': 'Node with given id does not belong to the document',
+  'Runtime.addBinding': 'Cannot find execution context with given executionContextId',
+};
 
 const EXTENSION_SCHEME = 'chrome-extension://';
 export const isExtensionUrl = (v: unknown): boolean => typeof v === 'string' && v.startsWith(EXTENSION_SCHEME);
@@ -24,97 +33,92 @@ const OBJECT_ID = /^-?\d+\.(-?\d+)\.\d+$/;
 
 export interface ExecutionContext { id: number; origin?: string; name?: string; uniqueId?: string }
 
-/** 한 출처가 지금 보고 있는 문맥 */
-class Source {
-  /** 보인 문맥 id → uniqueId */
-  readonly visible = new Map<number, string | undefined>();
-  readonly hidden = new Set<number>();
-  readonly hiddenNames = new Map<number, string>();
-  readonly hiddenUnique = new Set<string>();
-  readonly hiddenScripts = new Set<string>();
+/** 명령을 넘기지 않는 이유: 확장 문맥(확장 문구) 또는 지금 보이지 않는 문맥(Chromium 문구) */
+export type ContextRefusal = { kind: 'extension' } | { kind: 'unknown'; message: string };
 
-  record(ctx: ExecutionContext): boolean {
-    const hide = isExtensionUrl(ctx.origin);
-    this.forget(ctx.id);
-    if (hide) {
-      this.hidden.add(ctx.id);
-      if (ctx.name) this.hiddenNames.set(ctx.id, ctx.name);
-      if (ctx.uniqueId) this.hiddenUnique.add(ctx.uniqueId);
-    } else {
-      this.visible.set(ctx.id, ctx.uniqueId);
-    }
-    return hide;
-  }
+type Verdict = 'visible' | 'extension' | 'unknown';
 
-  forget(id: unknown): void {
-    if (typeof id !== 'number') return;
-    this.visible.delete(id);
-    this.hidden.delete(id);
-    this.hiddenNames.delete(id);
-  }
+interface Seen { hidden: boolean; uniqueId?: string }
 
-  clear(): void {
-    this.visible.clear();
-    this.hidden.clear();
-    this.hiddenNames.clear();
-    this.hiddenScripts.clear();
-  }
-
-  hasUnique(u: string): boolean { for (const v of this.visible.values()) if (v === u) return true; return false; }
-}
-
+/** 대상 하나의 실행 문맥. 런처 감시 세션의 이벤트(observe)로만 채운다 */
 export class ContextRegistry {
-  private readonly sources = new Map<string, Source>();
+  /** 감시 세션이 지금 보는 문맥 */
+  private readonly current = new Map<number, Seen>();
+  /** 이 문서에서 본 확장 문맥 id(사라진 뒤에도 Cleared까지): 다른 세션으로 늦게 오는 그 문맥 이벤트를 거른다 */
+  private readonly hiddenIds = new Set<number>();
+  /** uniqueId는 프로세스를 넘어 유일하다: 대상이 있는 동안 남긴다 */
+  private readonly hiddenUnique = new Set<string>();
+  private readonly hiddenNames = new Set<string>();
+  private readonly hiddenScripts = new Set<string>();
+  /** 에이전트가 Page.createIsolatedWorld로 만든 문맥(감시 세션의 생김 이벤트보다 응답이 먼저 와도 쓰게) */
+  private readonly agentWorlds = new Set<number>();
 
-  private source(key: string): Source {
-    let s = this.sources.get(key);
-    if (!s) { s = new Source(); this.sources.set(key, s); }
-    return s;
+  /** 런처 감시 세션의 Runtime 이벤트를 기록한다 */
+  observe(m: CdpMessage): void {
+    const p = (m.params ?? {}) as Record<string, unknown>;
+    switch (m.method) {
+      case 'Runtime.executionContextCreated': {
+        const ctx = p.context as ExecutionContext | undefined;
+        if (!ctx || typeof ctx.id !== 'number') return;
+        const hidden = isExtensionUrl(ctx.origin);
+        this.current.set(ctx.id, { hidden, uniqueId: ctx.uniqueId });
+        if (hidden) {
+          this.hiddenIds.add(ctx.id);
+          this.agentWorlds.delete(ctx.id);
+          if (ctx.uniqueId) this.hiddenUnique.add(ctx.uniqueId);
+          if (ctx.name) this.hiddenNames.add(ctx.name);
+        }
+        return;
+      }
+      case 'Runtime.executionContextDestroyed':
+        if (typeof p.executionContextId === 'number') {
+          this.current.delete(p.executionContextId);
+          this.agentWorlds.delete(p.executionContextId);
+        }
+        return;
+      case 'Runtime.executionContextsCleared':
+        this.current.clear();
+        this.hiddenIds.clear();
+        this.agentWorlds.clear();
+        return;
+      default:
+    }
   }
 
-  /** 런처 감시 세션이 붙어 있으면 그 기록만 허용 기준이 된다 */
-  private get watch(): Source | undefined { return this.sources.get(WATCH_SOURCE); }
-  private get all(): Source[] { return [...this.sources.values()]; }
+  /** 에이전트가 직접 만든 문맥(Page.createIsolatedWorld 응답). 감시 세션이 확장 문맥으로 본 id는 열지 않는다 */
+  allowAgentWorld(id: number): void { if (!this.current.get(id)?.hidden) this.agentWorlds.add(id); }
 
-  /** 문맥 생성을 기록한다. 숨길 문맥이면 true */
-  record(key: string, ctx: ExecutionContext): boolean { return this.source(key).record(ctx); }
-  /** 숨긴 id는 Cleared까지 남긴다(같은 프로세스에서는 id를 다시 쓰지 않고, 다른 세션으로 늦게 오는 그 문맥 이벤트도 거른다) */
-  destroyed(key: string, id: unknown): void { if (typeof id === 'number') this.sources.get(key)?.visible.delete(id); }
-  cleared(key: string): void { this.sources.get(key)?.clear(); }
-  /** 출처가 없어졌다(에이전트 세션이 떨어짐) */
-  drop(key: string): void { this.sources.delete(key); }
-
-  /** 에이전트가 직접 만든 문맥(Page.createIsolatedWorld 응답) */
-  allow(key: string, id: number): void {
-    const s = this.source(key);
-    if (!s.hidden.has(id) && !s.visible.has(id)) s.visible.set(id, this.watch?.visible.get(id));
+  /** 숫자 문맥 id 판정 */
+  contextVerdict(id: unknown): Verdict {
+    if (typeof id !== 'number') return 'unknown';
+    const seen = this.current.get(id);
+    if (seen) return seen.hidden ? 'extension' : 'visible';
+    return this.agentWorlds.has(id) ? 'visible' : 'unknown';
   }
 
-  isHidden(id: unknown): boolean { return typeof id === 'number' && this.all.some((s) => s.hidden.has(id)); }
-
-  contextAllowed(id: unknown): boolean {
-    if (typeof id !== 'number' || this.isHidden(id)) return false;
-    const w = this.watch;
-    return w ? w.visible.has(id) : this.all.some((s) => s.visible.has(id));
+  uniqueVerdict(u: unknown): Verdict {
+    if (typeof u !== 'string') return 'unknown';
+    if (this.hiddenUnique.has(u)) return 'extension';
+    for (const s of this.current.values()) if (s.uniqueId === u) return 'visible';
+    return 'unknown';
   }
 
-  uniqueAllowed(u: unknown): boolean {
-    if (typeof u !== 'string' || this.all.some((s) => s.hiddenUnique.has(u))) return false;
-    const w = this.watch;
-    return w ? w.hasUnique(u) : this.all.some((s) => s.hasUnique(u));
-  }
-
-  /** 감시 세션이 본 그 문맥의 uniqueId(숫자 id를 프로세스에 묶는 데 쓴다) */
-  uniqueOf(id: unknown): string | undefined { return typeof id === 'number' ? this.watch?.visible.get(id) : undefined; }
-
-  nameHidden(name: unknown): boolean {
-    return typeof name === 'string' && this.all.some((s) => [...s.hiddenNames.values()].includes(name));
-  }
-  objectAllowed(objectId: unknown): boolean { return this.contextAllowed(contextOfObject(objectId)); }
+  /** 이벤트 거르기용: 이 문서에서 확장 문맥이었던 id */
+  isHidden(id: unknown): boolean { return typeof id === 'number' && this.hiddenIds.has(id); }
+  uniqueHidden(u: unknown): boolean { return typeof u === 'string' && this.hiddenUnique.has(u); }
+  nameHidden(name: unknown): boolean { return typeof name === 'string' && this.hiddenNames.has(name); }
   objectHidden(objectId: unknown): boolean { return this.isHidden(contextOfObject(objectId)); }
 
-  hideScript(key: string, scriptId: unknown): void { if (typeof scriptId === 'string') this.source(key).hiddenScripts.add(scriptId); }
-  scriptHidden(scriptId: unknown): boolean { return typeof scriptId === 'string' && this.all.some((s) => s.hiddenScripts.has(scriptId)); }
+  /** 감시 세션이 본 그 문맥의 uniqueId(숫자 id를 프로세스에 묶는 데 쓴다) */
+  uniqueOf(id: unknown): string | undefined {
+    if (typeof id !== 'number') return undefined;
+    const s = this.current.get(id);
+    return s && !s.hidden ? s.uniqueId : undefined;
+  }
+
+  /** 숨긴 스크립트는 어느 세션의 scriptParsed로 알아도 기록한다(더 숨기기만 한다) */
+  hideScript(scriptId: unknown): void { if (typeof scriptId === 'string') this.hiddenScripts.add(scriptId); }
+  scriptHidden(scriptId: unknown): boolean { return typeof scriptId === 'string' && this.hiddenScripts.has(scriptId); }
 }
 
 function contextOfObject(objectId: unknown): number | undefined {
@@ -126,17 +130,34 @@ function contextOfObject(objectId: unknown): number | undefined {
 const CONTEXT_ID_KEYS = ['contextId', 'executionContextId'] as const;
 const OBJECT_ID_KEYS = ['objectId', 'promiseObjectId'] as const;
 
-/** 명령이 숨길 문맥이나 모르는 문맥을 가리키면 true(거부) */
-export function refersToHiddenContext(method: string, params: Record<string, unknown>, reg: ContextRegistry): boolean {
-  for (const key of CONTEXT_ID_KEYS) if (params[key] !== undefined && !reg.contextAllowed(params[key])) return true;
-  if (params.uniqueContextId !== undefined && !reg.uniqueAllowed(params.uniqueContextId)) return true;
-  for (const key of OBJECT_ID_KEYS) if (params[key] !== undefined && !reg.objectAllowed(params[key])) return true;
-  if (Array.isArray(params.arguments)) {
-    for (const arg of params.arguments as { objectId?: unknown }[]) if (arg?.objectId !== undefined && !reg.objectAllowed(arg.objectId)) return true;
-  }
-  if (method === 'Runtime.addBinding' && reg.nameHidden(params.executionContextName)) return true;
-  return false;
+const refusalOf = (v: Verdict, message = NO_CONTEXT_MESSAGE): ContextRefusal | undefined =>
+  v === 'extension' ? { kind: 'extension' } : v === 'unknown' ? { kind: 'unknown', message } : undefined;
+
+function objectRefusal(objectId: unknown, reg: ContextRegistry): ContextRefusal | undefined {
+  const ctx = contextOfObject(objectId);
+  return ctx === undefined ? { kind: 'unknown', message: INVALID_OBJECT_MESSAGE } : refusalOf(reg.contextVerdict(ctx));
 }
+
+/** 명령이 확장 문맥이나 지금 보이지 않는 문맥을 가리키면 거부 이유, 넘겨도 되면 undefined. 확장 문맥을 하나라도 가리키면 확장 문구가 먼저다 */
+export function checkContextUse(method: string, params: Record<string, unknown>, reg: ContextRegistry): ContextRefusal | undefined {
+  const found: (ContextRefusal | undefined)[] = [];
+  const noContext = Object.hasOwn(NO_CONTEXT_BY_METHOD, method) ? NO_CONTEXT_BY_METHOD[method] : NO_CONTEXT_MESSAGE;
+  for (const key of CONTEXT_ID_KEYS) if (params[key] !== undefined) found.push(refusalOf(reg.contextVerdict(params[key]), noContext));
+  if (params.uniqueContextId !== undefined) found.push(refusalOf(reg.uniqueVerdict(params.uniqueContextId)));
+  for (const key of OBJECT_ID_KEYS) if (params[key] !== undefined) found.push(objectRefusal(params[key], reg));
+  if (Array.isArray(params.arguments)) {
+    for (const arg of params.arguments as { objectId?: unknown }[]) if (arg?.objectId !== undefined) found.push(objectRefusal(arg.objectId, reg));
+  }
+  if (method === 'Runtime.addBinding' && reg.nameHidden(params.executionContextName)) found.push({ kind: 'extension' });
+  const refusals = found.filter((r): r is ContextRefusal => r !== undefined);
+  const extension = refusals.find((r) => r.kind === 'extension');
+  // 놓기는 코드를 돌리지도 값을 읽지도 않는다: 지금 보이지 않는 문맥의 객체는 Chromium이 직접 답하게 넘긴다(Playwright가 이동 뒤 지난 객체를 놓는다)
+  if (!extension && HARMLESS_ON_UNKNOWN.has(method)) return undefined;
+  return extension ?? refusals[0];
+}
+
+/** 모르는 문맥을 가리켜도 넘기는 명령(확장 문맥이면 거부) */
+const HARMLESS_ON_UNKNOWN = new Set(['Runtime.releaseObject']);
 
 /** 숫자 문맥 id를 받는 명령 중 uniqueContextId로 바꿀 수 있는 것: 명령 → 숫자 id 매개변수 */
 const PINNABLE: Record<string, 'contextId' | 'executionContextId'> = {
@@ -165,21 +186,18 @@ const argsTouchHidden = (args: unknown, reg: ContextRegistry): boolean =>
   Array.isArray(args) && (args as { objectId?: unknown }[]).some((a) => reg.objectHidden(a?.objectId));
 
 /**
- * 출처 key의 세션에서 온 이벤트를 기록하고 거른다. 숨길 문맥의 것이면 undefined(주지 않는다), 아니면 그대로(또는 고친) 메시지.
+ * 에이전트 세션에 온 이벤트를 거른다(문맥은 기록하지 않는다. 숨긴 스크립트 id만 더한다).
+ * 확장 문맥의 것이면 undefined(주지 않는다), 아니면 그대로(또는 고친) 메시지.
  */
-export function filterContextEvent(m: CdpMessage, reg: ContextRegistry, key: string): CdpMessage | undefined {
+export function filterContextEvent(m: CdpMessage, reg: ContextRegistry): CdpMessage | undefined {
   const p = (m.params ?? {}) as Record<string, unknown>;
   switch (m.method) {
-    case 'Runtime.executionContextCreated':
-      return reg.record(key, p.context as ExecutionContext) ? undefined : m;
-    case 'Runtime.executionContextDestroyed': {
-      const hidden = reg.isHidden(p.executionContextId);
-      reg.destroyed(key, p.executionContextId);
-      return hidden ? undefined : m;
+    case 'Runtime.executionContextCreated': {
+      const ctx = (p.context ?? {}) as ExecutionContext;
+      return isExtensionUrl(ctx.origin) || reg.uniqueHidden(ctx.uniqueId) ? undefined : m;
     }
-    case 'Runtime.executionContextsCleared':
-      reg.cleared(key);
-      return m;
+    case 'Runtime.executionContextDestroyed':
+      return reg.isHidden(p.executionContextId) || reg.uniqueHidden(p.executionContextUniqueId) ? undefined : m;
     case 'Runtime.consoleAPICalled':
       return reg.isHidden(p.executionContextId) || argsTouchHidden(p.args, reg) || stackTouchesHidden(p.stackTrace as StackTrace, reg) ? undefined : m;
     case 'Runtime.exceptionThrown': {
@@ -193,7 +211,7 @@ export function filterContextEvent(m: CdpMessage, reg: ContextRegistry, key: str
       return reg.isHidden(p.executionContextId) || reg.objectHidden((p.object as { objectId?: unknown } | undefined)?.objectId) ? undefined : m;
     case 'Debugger.scriptParsed':
     case 'Debugger.scriptFailedToParse':
-      if (reg.isHidden(p.executionContextId) || isExtensionUrl(p.url)) { reg.hideScript(key, p.scriptId); return undefined; }
+      if (reg.isHidden(p.executionContextId) || isExtensionUrl(p.url)) { reg.hideScript(p.scriptId); return undefined; }
       return m;
     case 'Debugger.paused': {
       const frames = (p.callFrames ?? []) as { location?: { scriptId?: string }; url?: string }[];
@@ -211,6 +229,12 @@ export function filterContextEvent(m: CdpMessage, reg: ContextRegistry, key: str
       return isExtensionUrl(e.url) || argsTouchHidden(e.args, reg) || stackTouchesHidden(e.stackTrace as StackTrace, reg) ? undefined : m;
     }
     default:
-      return m;
+      // 그 밖의 이벤트(Network·Page frame*·Fetch 등)에 확장 주소가 실리면 주지 않는다(확장 id 노출, 검증 1회차 F3)
+      return mentionsExtension(m.params) ? undefined : m;
   }
+}
+
+/** 이벤트 매개변수 어딘가에 확장 주소가 있는가 */
+export function mentionsExtension(params: unknown): boolean {
+  return params !== undefined && JSON.stringify(params).includes(EXTENSION_SCHEME);
 }

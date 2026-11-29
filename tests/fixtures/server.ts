@@ -41,6 +41,9 @@ export async function startTestServer(): Promise<TestServer> {
       case '/find': return res.end(html('Find', '<p>apple banana Apple cherry</p><p>pineAPPLE grape</p>'));
       case '/a': return res.end(html('Page A', '<h1>A</h1><a id="to-b" href="/b">b</a>'));
       case '/b': return res.end(html('Page B', '<h1>B</h1>'));
+      // 확장 숨김 시험(작업 20261128-ext-hiding): 콘텐츠 스크립트가 돌지 않는 주소, src를 받는 iframe(다른 사이트면 OOPIF)
+      case '/nocs': return res.end(html('No CS', '<h1>N</h1>'));
+      case '/xframe': return res.end(html('Frame host', `<iframe id="f" src="${(url.searchParams.get('src') ?? '/b').replace(/"/g, '')}"></iframe>`));
       // 카드 20261127-bookmark-folders G1: 사이트 아이콘이 있는 페이지
       // <link rel=icon>은 head에 있어야 Chromium이 그 아이콘을 알린다(body에 두면 /favicon.ico를 알린다). /favicon.ico는 없다(404)
       case '/icon-page': return res.end('<!doctype html><title>Icon Page</title><link rel="icon" href="/icon.png"><body><h1>I</h1></body>');
