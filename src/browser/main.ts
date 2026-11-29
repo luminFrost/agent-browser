@@ -185,6 +185,7 @@ const delayedLoader = (loader: Electron.Extensions): ExtensionLoader => {
   return {
     loadExtension: async (path, options) => { if (ms > 0) await new Promise((r) => setTimeout(r, ms)); return loader.loadExtension(path, options); },
     removeExtension: (id) => { if (failRemove) throw new Error('시험: 내리기 실패'); loader.removeExtension(id); },
+    getAllExtensions: () => loader.getAllExtensions(),
   };
 };
 /** 만드는 중인 에이전트 세션: 그동안은 마지막 세션이 끝나도 확장을 다시 읽지 않는다(spec-ext-unload) */

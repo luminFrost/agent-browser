@@ -24,6 +24,8 @@ export type ExtensionRow = ExtensionView;
 export interface ExtensionLoader {
   loadExtension(path: string, options: { allowFileAccess: boolean }): Promise<{ id: string; name: string; version: string }>;
   removeExtension(id: string): void;
+  /** 세션에 지금 읽혀 있는 확장(내리기는 목록이 아니라 이것을 기준으로 한다, 검증 2회차) */
+  getAllExtensions(): { id: string }[];
 }
 
 /** 경로 비교용(끝의 / 등) */
@@ -85,19 +87,24 @@ export class ExtensionManager {
   suspend(): Promise<number> {
     return this.run(async () => {
       if (this.suspended) return 0;
-      const loaded = this.list.filter((r) => r.state === 'loaded' && r.id);
-      const done: ExtensionRow[] = [];
-      try {
-        for (const row of loaded) { this.loader.removeExtension(row.id as string); done.push(row); }
-      } catch (e) {
-        for (const row of done) await this.load(row); // 반쯤 내린 채 남기지 않는다
+      // 목록이 아니라 Electron에 실제로 읽힌 것을 내린다: 끄기 때 removeExtension 실패가 삼켜져 목록과 어긋날 수 있다(검증 2회차)
+      const present = this.loader.getAllExtensions().map((x) => x.id);
+      const removed: string[] = [];
+      let error: unknown;
+      for (const id of present) {
+        try { this.loader.removeExtension(id); removed.push(id); } catch (e) { error ??= e; }
+      }
+      const left = this.loader.getAllExtensions().length;
+      if (error !== undefined || left > 0) {
+        // 반쯤 내린 채 남기지 않는다: 이번에 내린 것 가운데 목록에서 켜져 있던 것은 다시 읽는다
+        for (const row of this.list) if (row.state === 'loaded' && row.id && removed.includes(row.id)) await this.load(row);
         this.changed(false);
-        throw e;
+        throw error instanceof Error ? error : new Error(`확장 프로그램 ${left}개를 내리지 못했다`);
       }
       this.suspended = true;
       for (const row of this.list) if (row.enabled && row.state !== 'error') row.state = 'suspended';
       this.changed(false);
-      return loaded.length;
+      return present.length;
     });
   }
 

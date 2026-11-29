@@ -25,6 +25,7 @@ const fakeLoader = () => {
       return { id, name: m.name, version: m.version };
     }),
     removeExtension: vi.fn((id: string) => { loaded.delete(id); }),
+    getAllExtensions: () => [...loaded.keys()].map((id) => ({ id })),
   };
   return loader;
 };
@@ -252,5 +253,34 @@ describe('ExtensionManager 내리기(spec-ext-unload U2·U4·U5·U6)', () => {
     await expect(m.suspend()).rejects.toThrow('remove failed');
     expect(m.rows()[0].state).toBe('loaded');
     expect(await m.suspend().catch(() => 'again')).toBe('again'); // 내리지 못한 상태로 굳지 않고 다음에도 다시 시도한다
+  });
+});
+
+describe('ExtensionManager 내리기는 Electron에 실제로 읽힌 확장 기준(검증 2회차 Major)', () => {
+  it('끄기 때 removeExtension이 실패해 목록은 꺼짐인데 Electron에 남아 있어도, suspend가 그것까지 내린다', async () => {
+    const root = profile();
+    const dir = extDir(root, 'z');
+    const loader = fakeLoader();
+    const real = loader.removeExtension;
+    let failOnce = true;
+    loader.removeExtension = vi.fn((id: string) => { if (failOnce) { failOnce = false; throw new Error('busy'); } real(id); });
+    const m = new ExtensionManager(loader, profile(), () => undefined);
+    await m.add(dir);
+    await m.setEnabled(dir, false); // 실패가 삼켜져 목록은 꺼짐, Electron에는 남음
+    expect(m.rows()[0].state).toBe('disabled');
+    expect(loader.loaded.has('id-z')).toBe(true);
+    expect(await m.suspend()).toBe(1);
+    expect(loader.loaded.size).toBe(0);
+  });
+
+  it('내린 뒤에도 Electron에 확장이 남아 있으면 suspend가 거부한다(세션을 만들지 않게)', async () => {
+    const root = profile();
+    const dir = extDir(root, 'y');
+    const loader = fakeLoader();
+    const m = new ExtensionManager(loader, profile(), () => undefined);
+    await m.add(dir);
+    loader.removeExtension = vi.fn(() => undefined); // 조용히 아무것도 빼지 않는다
+    await expect(m.suspend()).rejects.toThrow(/내리지 못했다/);
+    expect(m.rows()[0].state).toBe('loaded');
   });
 });
