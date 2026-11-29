@@ -45,3 +45,34 @@ build 0 · lint 0 · `npm test` 종료 1: 단위 358/358, E2E 168/169. 실패 1�
 
 ## 멈춘 이유
 U10이 2회 연속 FAIL(규칙상 멈춤). 원인: 기록 문제(README·ADR의 옛 문장을 다 찾지 못함). 코드 Major 1건은 작은 수정
+
+---
+
+# 3회차 (사람 결정 "둘만 고치고 마지막 검증") — FAIL
+날짜: 2026-11-29 · 판정 커밋: `59b8b28` · 검증자: 새 reviewer 1, 새 코드 리뷰 1
+
+## 확인 명령 (59b8b28, 이 Mac)
+build 0 · lint 0 · `npm test` 종료 1: 단위 360/360, E2E 168/169. 실패 1건 `bookmarks.spec` B2(앱 시작 때 "사람 창 UI" 기다림 시간 초과). 이번 작업은 bookmarks 시험·코드를 바꾸지 않았고 따로 5번 돌려 5/5 통과 → 흔들리는 시험, 이 작업 밖
+
+| 기준 | 판정 | 증거 |
+|---|---|---|
+| U1~U9 | PASS | reviewer 시험·코드 대조 + 위 E2E 실행(extensionUnload 6건·extensions·extensionHiding·compat·follow 통과) |
+| U10 | **FAIL(3회 연속)** | ADR-0012 "## 결정"의 결정 3(15~23행 "확장 문맥 숨김… 런처가 막는다")이 기록 표시 없이 현재형으로 남음. 상태 줄과 한 줄(19행)만 지웠다고 함. README·spec.md·설계 문서 사본의 정한 세 절은 맞음 |
+
+## 코드 리뷰: Critical·Major 없음 (세션 중 확장이 에이전트 탭에서 도는 길 없음)
+
+## 후속 (Minor)
+| # | 지적 | 출처 |
+|---|---|---|
+| m1 | suspend 뒤 createAgentSession 등이 동기 예외를 내면 creatingSessions에 id가 남아 확장이 앱 재시작까지 내려진 채(try/finally) | 코드 리뷰 |
+| m2 | resume 때 읽기 실패가 메모리의 enabled를 꺼 그 실행 동안 계속 내려진 채 | 코드 리뷰 |
+| m3 | removeExtension이 실제로 뺀 뒤 예외를 내면 되돌리기가 다시 읽지 않아 카드는 "켜짐"인데 내려짐 | 코드 리뷰 |
+| m4 | 내려 둔 동안 같은 id 다른 폴더를 더하면 두 줄(hold가 id를 모름) | 둘 다 |
+| m5 | "내려 둡니다" 알림이 취소 확인보다 먼저 뜸, `human.toast`가 await 뒤 undefined일 수 있음 | 코드 리뷰 |
+| m6 | 세션 닫힐 때 탭이 다 없어지기 전에 다시 읽기 시작(런처 범위는 이미 거둬짐, 위험 낮음) | 둘 다 |
+| m7 | H7 제목 "확장이 켜진 채", router.test F3 흔적 시험이 실제와 맞지 않음 | reviewer |
+| m8 | 설계 문서 사본의 다른 곳(SD P-14·8장, FS F-CP-10·D-9, API 6장)에 옛 숨김 문장 | reviewer(변경 밖) |
+| m9 | U6 launcher.log 기록·U3 다시 읽은 뒤 카드 "켜짐"을 시험이 직접 보지 않음 | reviewer |
+
+## 멈춘 이유
+사람이 정한 마지막 회차가 FAIL, U10 3회 연속 FAIL. 원인: 기록 문제(ADR-0012 안의 옛 결정 3에 기록 표시가 없음). 코드·보안 경계 쪽 Critical·Major는 없음
