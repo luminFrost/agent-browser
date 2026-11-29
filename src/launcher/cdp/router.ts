@@ -1,5 +1,6 @@
 import type { CdpMessage, CdpPipe } from '../cdpPipe';
 import type { Connection } from './connection';
+import { ContextRegistry, filterContextEvent, type ExecutionContext } from './contexts';
 import { SessionScope, type TabActions } from './scope';
 import type { TargetInfo } from './types';
 
@@ -39,6 +40,10 @@ export class Router {
   private readonly internalSessions = new Map<string, (m: CdpMessage) => void>();
   /** tab 대상 → 그 안의 page 대상. puppeteer는 tab에 붙어 page를 받는다(design.md) */
   private readonly pageOfTab = new Map<string, Promise<string | undefined>>();
+  /** 대상(또는 대상을 모르는 세션)별 실행 문맥 기록. 확장 문맥을 숨긴다(F-CP-10, ADR-0012) */
+  private readonly contexts = new Map<string, ContextRegistry>();
+  /** 세션 탭마다 런처가 따로 붙어 Runtime을 켠 세션: 에이전트가 Runtime을 켜지 않아도 모든 문맥을 안다 */
+  private readonly watchers = new Map<string, Promise<string | undefined>>();
 
   constructor(readonly pipe: CdpPipe) {
     pipe.on('message', (m: CdpMessage) => this.onMessage(m));
@@ -79,6 +84,9 @@ export class Router {
         await scope.addTarget(tabId);
         if (this.removedWhileAdding.has(key)) return; // tab을 더하는 동안 닫혔다(짝 tab은 removeTarget이 이미 뺐다)
       }
+      // 에이전트가 page에 붙기 전에 문맥을 다 알아 둔다(범위에 들기 전이라 이 attach를 기다리는 에이전트 연결은 없다)
+      await this.watchContexts(pageId);
+      if (this.removedWhileAdding.has(key)) return this.unwatchIfUnowned(pageId);
       await scope.addTarget(pageId);
     } finally {
       this.adding.delete(key);
@@ -97,6 +105,52 @@ export class Router {
       scope.removeTarget(tabId);
       this.pageOfTab.delete(tabId);
     }
+    this.unwatchIfUnowned(pageId);
+  }
+
+  /** 세션 sessionId가 쓰는 문맥 기록(그 세션이 붙은 대상의 것) */
+  contextsForSession(sessionId: string): ContextRegistry {
+    return this.registry(this.sessionTargets.get(sessionId) ?? `session:${sessionId}`);
+  }
+
+  private registry(key: string): ContextRegistry {
+    let r = this.contexts.get(key);
+    if (!r) { r = new ContextRegistry(); this.contexts.set(key, r); }
+    return r;
+  }
+
+  private watchContexts(targetId: string): Promise<string | undefined> {
+    let w = this.watchers.get(targetId);
+    if (!w) { w = this.startWatch(targetId); this.watchers.set(targetId, w); }
+    return w;
+  }
+
+  private async startWatch(targetId: string): Promise<string | undefined> {
+    const reg = this.registry(targetId);
+    const attached = await this.pipe.send('Target.attachToTarget', { targetId, flatten: true }).catch(() => undefined);
+    const sessionId = attached?.sessionId as string | undefined;
+    if (!sessionId) return undefined;
+    this.internalSessions.set(sessionId, (m) => {
+      if (m.method === 'Runtime.executionContextCreated') reg.record(m.params?.context as ExecutionContext);
+      if (m.method === 'Debugger.scriptParsed') filterContextEvent(m, reg);
+    });
+    // 이미 있는 문맥은 응답 전에 executionContextCreated로 온다
+    await this.pipe.send('Runtime.enable', {}, sessionId).catch(() => undefined);
+    return sessionId;
+  }
+
+  /** 어느 범위에도 없는 대상이면 문맥 감시를 그만둔다 */
+  private unwatchIfUnowned(targetId: string): void {
+    if ([...this.scopes.values()].some((s) => s.owns(targetId))) return;
+    const w = this.watchers.get(targetId);
+    if (!w) return;
+    this.watchers.delete(targetId);
+    this.contexts.delete(targetId);
+    void w.then((sessionId) => {
+      if (!sessionId) return;
+      this.internalSessions.delete(sessionId);
+      this.pipe.send('Target.detachFromTarget', { sessionId }).catch(() => undefined);
+    });
   }
 
   private async ensureInfo(targetId: string): Promise<void> {
@@ -244,7 +298,8 @@ export class Router {
       this.sessionTargets.delete(m.params.sessionId);
       owner.sessions.delete(m.params.sessionId);
     }
-    owner.deliverEvent(m);
+    const shown = filterContextEvent(m, this.contextsForSession(m.sessionId as string));
+    if (shown) owner.deliverEvent(shown);
   }
 
   private onBrowserEvent(m: CdpMessage): void {
@@ -261,6 +316,7 @@ export class Router {
         const targetId = params.targetId as string;
         for (const s of this.scopes.values()) if (s.owns(targetId)) for (const c of s.connections) c.onTargetEvent(m);
         this.targetInfos.delete(targetId);
+        this.contexts.delete(targetId);
         return;
       }
       case 'Target.attachedToTarget': {
@@ -280,6 +336,7 @@ export class Router {
         const owner = this.sessionOwners.get(sessionId);
         this.sessionOwners.delete(sessionId);
         this.sessionTargets.delete(sessionId);
+        this.contexts.delete(`session:${sessionId}`);
         owner?.sessions.delete(sessionId);
         owner?.deliverEvent(m);
         return;

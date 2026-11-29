@@ -1,5 +1,6 @@
 import type WebSocket from 'ws';
 import type { CdpMessage } from '../cdpPipe';
+import { HIDDEN_CONTEXT_REASON, refersToHiddenContext } from './contexts';
 import { browserLevelAction, matchesTargetFilter, sessionLevelBlockReason, type TargetFilterEntry } from './policy';
 import type { Router } from './router';
 import type { SessionScope } from './scope';
@@ -151,6 +152,12 @@ export class Connection {
     if (this.router.ownerOf(req.sessionId as string) !== this) return this.refuse(req, '이 연결의 세션이 아니다');
     const reason = sessionLevelBlockReason(req.method, req.params);
     if (reason) return this.refuse(req, reason);
+    // 확장 숨김(F-CP-10): 확장 문맥·그 객체·모르는 문맥을 가리키는 명령은 거부한다
+    const contexts = this.router.contextsForSession(req.sessionId as string);
+    if (refersToHiddenContext(req.method, req.params ?? {}, contexts)) return this.refuse(req, HIDDEN_CONTEXT_REASON);
+    if (req.method === 'Page.createIsolatedWorld') {
+      return this.router.forward(this, req, (m) => { if (typeof m.result?.executionContextId === 'number') contexts.allow(m.result.executionContextId); });
+    }
     if (req.method === 'Page.bringToFront') {
       // 앱 안의 탭 묶음은 Chromium의 탭 전환을 모른다. 그 탭을 세션의 활성 탭으로 먼저 바꿔, 사람이 보는 화면·따라 보기·패널이
       // 에이전트가 고른 탭을 가리키게 한다(chrome-devtools-mcp select_page, 카드 20261123-qa-followups Q3). 원래 명령은 그대로 넘긴다
