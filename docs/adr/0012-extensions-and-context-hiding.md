@@ -1,5 +1,5 @@
 # ADR-0012: 직접 만든 확장은 공유 세션에 읽고, 에이전트에게서는 확장 실행 문맥을 숨긴다
-상태: 재설계 중(검증 2회 H2 FAIL, 2026-11-29 사람 결정: 규모 L로 설계 다시 — docs/progress.md) · 날짜: 2026-11-29 · 작업: 20261128-ext-hiding
+상태: 승인(결정 3·4는 2026-11-29 재설계로 바꿈 — 아래 "재설계", 정본 `docs/spec-ext-hiding.md`) · 날짜: 2026-11-29 · 작업: 20261128-ext-hiding
 
 ## 맥락
 - ADR-0011로 v0.4에 "사람이 직접 만든 확장만" 들어온다(F-BR-12, DOC-10-PLN X-01). 확장은 로그인을 공유하는 `persist:shared` 세션에 읽어야 사람 탭에서 돈다.
@@ -20,6 +20,17 @@
    - 거부 목록이 아니라 "보인 문맥만 허용"으로 한 이유: 새 매개변수·추측한 id가 기본으로 막힌다.
    - **숫자 문맥 id는 렌더러 프로세스마다 새로 매겨진다**(다른 사이트로 옮기면 겹친다, 검증 1회차). 그래서 기록은 출처(런처 감시 세션·에이전트 세션)마다 두고 그 출처의 `executionContextsCleared`로 비운다. 문맥이 사라지면(`Destroyed`) 보인 id만 지우고 숨긴 id는 Cleared까지 남긴다. 감시하는 탭은 감시 세션이 지금 보는 문맥만 허용한다. `Runtime.evaluate`·`Runtime.callFunctionOn`의 숫자 id는 감시 세션이 본 `uniqueContextId`(프로세스를 넘어 유일)로 바꿔 넘긴다. 지난 프로세스의 id로 보낸 명령이 새 프로세스의 확장 문맥에서 돌지 않게 하려는 것이다.
 4. **확장 출처 자식 대상(D-9):** 에이전트 탭 안의 `chrome-extension://` iframe은 별도 대상(OOPIF)이고, 그 기본 문맥이 확장 페이지 자체다. 그래서 `Target.attachedToTarget`의 대상 주소가 `chrome-extension://`이면 에이전트에게 주지 않고 런처가 뗀다. 이미 준 대상의 주소가 나중에 확장 출처로 바뀌면(`targetInfoChanged`) 그 세션을 빼앗아 뗀다. 에이전트 탭의 프레임 이동 막기(`will-frame-navigate`, ADR-0006)와 겹쳐 두 겹으로 막는다.
+
+## 재설계 (2026-11-29, 검증 2회 연속 H2 FAIL 뒤, 사람 결정 "규모 L로 설계 다시" · "②+① 재설계")
+위 결정 3의 "출처(런처 감시 세션·에이전트 세션)마다 기록"과 결정 4를 아래로 바꾼다. 1·2와 이벤트 거르기 목록은 그대로다.
+- **왜:** 대상마다 여러 출처의 기록을 맞추는 방식은 가장자리가 회차마다 새로 나왔다. 감시 세션이 없는 웹 OOPIF·worker의 지난 id가 새 프로세스의 콘텐츠 스크립트 문맥에 닿았다(B, E2E로 재현: 사람 탭 주소가 샘). 끊긴 연결의 기록이 남아 새 페이지 문맥을 숨겼다(C, 재현). 확장 주소가 된 자기 탭에 다시 붙는 길이 열려 있었다(A). 모르는 id에 확장 문구로 답해 puppeteer가 재시도하지 않았다(D).
+- **고른 것과 버린 것:** ② 확장 출처 대상만 통째로 막기는 콘텐츠 스크립트 문맥이 웹 페이지 대상 *안*에 있어 RK-19가 남는다. ③ 에이전트 세션 동안 확장 내리기는 가장 확실하지만 Claude가 붙어 있는 동안 사람도 확장을 못 쓴다. 그래서 ②와 ①(보강)을 합쳤다.
+1. **확장 주소 대상은 에이전트에게 없다.** 주소가 `chrome-extension://`인 대상은 자기 탭이어도 `json/list`·`Target.getTargets`·`getTargetInfo`·attach·autoAttach 흉내·`/devtools/page/<id>`·discover에서 빠지고 붙을 수 없다. 이미 준 세션은 주 프레임이 확장 주소로 가기 시작할 때(`Page.frameStartedNavigating`) 빼앗고, discover 연결에는 `targetDestroyed`로 보인다. 붙는 사이에 확장 주소가 된 대상의 `attachedToTarget`은 주지 않고 뗀다.
+2. **기록은 대상마다 하나, 런처 감시 세션만 채운다.** 런처는 세션 탭(page)에 붙어 `Runtime.enable`하고, 그 감시 세션이 `Target.setAutoAttach(waitForDebuggerOnStart: false)`로 자식 대상(웹 OOPIF·worker)에도 감시 세션을 붙인다(자식의 자식도). 에이전트 세션의 이벤트는 거르기만 하고 기록하지 않는다. 그래서 연결이 끊겨도 남는 기록이 없다.
+3. **허용 기준은 감시 세션이 지금 보는 문맥이다.** 그 가운데 확장 출처가 아닌 것과, 에이전트의 `Page.createIsolatedWorld` 응답 id(감시의 생김 이벤트보다 먼저 와도 쓰게)만 넘긴다. `executionContextsCleared`로 비운다.
+4. **답을 둘로 나눈다(사람 결정 D).** 감시 세션이 확장 문맥으로 아는 id·uniqueId·이름·객체 id → `-32000 "agent-browser: 확장 프로그램의 실행 문맥은 쓸 수 없다"`. 그 밖에 보이지 않는 것 → 원본 Chromium과 같은 오류: 보통 `Cannot find context with specified id`, `DOM.resolveNode`는 `Node with given id does not belong to the document`, `Runtime.addBinding`은 `Cannot find execution context with given executionContextId`, 형식이 틀린 객체 id는 `Invalid remote object id`. 이 문구들은 E2E가 원본 Chromium의 답과 대조한다(`extensionHiding.spec` H2b). 둘 다 `--log-blocked`에 남는다.
+5. **확장 주소가 실린 그 밖의 이벤트(Network·Page frame* 등)는 주지 않는다**(F3). 그렇게 주지 않은 `Fetch.requestPaused`·`authRequired`는 런처가 이어 보낸다. 확장 프레임만 있는 `Debugger.paused`는 주지 않고 런처가 `Debugger.resume`한다(F6). `Runtime.releaseObject`는 코드를 돌리지도 값을 읽지도 않으므로 모르는 문맥이면 Chromium에 넘긴다(확장 문맥이면 거부). Playwright가 이동 뒤 지난 객체를 놓는다(compatExtended에서 발견).
+- **확인한 것(이 Mac, Electron 45, E2E):** 런처가 `waitForDebuggerOnStart: false`로 자식에 함께 붙어도 에이전트의 `waitForDebuggerOnStart: true`·`runIfWaitingForDebugger`가 그대로 돈다. Electron의 `chrome.tabs.update`는 `{url}`에 성공으로 답하지만 탭을 옮기지 않았다(웹 주소도). 에이전트의 이동·팝업은 탭의 이동 막기에 걸린다(ADR-0006). 그래서 A는 지금 알려진 발동 길이 없고, 막기는 두 겹째 장치다(시험은 런처가 원본 CDP로 탭을 옮겨 본다). 자식 iframe 대상은 `Target.getTargets`에 나오지 않는다.
 
 ## 결과
 - 확장이 바꾼 DOM은 에이전트 페이지에도 보인다. 확장 코드가 에이전트 탭에서 하는 일(페이지 읽기 등)은 막지 않는다(RK-15 수용: 사람이 직접 만든 확장만이라는 전제).
