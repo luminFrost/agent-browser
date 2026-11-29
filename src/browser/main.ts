@@ -449,7 +449,7 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
         closed: (sessionId, closedTabsGone) => {
           // 시험용(후속 검증 1회차): 이름이 slow-close인 세션의 탭 없어짐을 늦춘다. 사람이 쓰는 앱에는 이 변수가 없다
           const slowMs = labels.get(sessionId) === 'slow-close' ? Number(process.env.AGENT_BROWSER_TEST_GONE_DELAY_MS ?? 0) : 0;
-          const gone = slowMs > 0 ? closedTabsGone.then(() => new Promise<void>((r) => setTimeout(r, slowMs))) : closedTabsGone;
+          const gone = slowMs > 0 ? closedTabsGone.then((g) => new Promise<{ timedOut: boolean }>((r) => setTimeout(() => r(g), slowMs))) : closedTabsGone;
           agents.delete(sessionId);
           agentInput.clear(sessionId);
           labels.delete(sessionId);
@@ -457,7 +457,11 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
           send({ type: 'sessionClosed', sessionId }); // 사람이 패널에서 멈춘 경우도 런처가 세션을 끝낸다(R9)
           refreshPanel();
           closingSessions.add(sessionId);
-          void gone.then(() => { closingSessions.delete(sessionId); resumeExtensionsIfIdle(); }); // 세션 탭이 다 없어진 뒤 다시 읽는다(후속 C6)
+          void gone.then(({ timedOut }) => {
+            if (timedOut) console.error(`[extensions] 세션 ${sessionId}의 탭이 정한 시간 안에 없어지지 않았다: 그래도 확장을 다시 읽는다`);
+            closingSessions.delete(sessionId);
+            resumeExtensionsIfIdle();
+          }); // 세션 탭이 다 없어진 뒤 다시 읽는다(후속 C6)
         },
         layoutChanged: () => host.restack(),
         tabFocused: (view) => host.tabFocused(view),

@@ -1,5 +1,6 @@
 import { webContents, type BrowserWindow, type WebContents, type WebContentsView } from 'electron';
 import { TabStrip } from './tabStrip';
+import { tabsGone } from './tabsGone';
 import { targetIdOf } from './targetId';
 import { SHARED_PARTITION } from '../shared/constants';
 import { isAgentNavigable } from '../shared/url';
@@ -31,7 +32,7 @@ export interface AgentSessionEvents {
   tabRemoved(sessionId: string, targetId: string): void;
   /** 세션이 끝났다(close) */
   /** gone: 이 세션 탭들의 webContents가 모두 없어지면(또는 정한 시간이 지나면) 풀린다(확장 다시 읽기를 그 뒤로 미룬다, spec-ext-unload-followups C6) */
-  closed(sessionId: string, gone: Promise<void>): void;
+  closed(sessionId: string, gone: Promise<{ timedOut: boolean }>): void;
   /** 탭 배치가 바뀌었다(사람 창이 보는 탭을 다시 맨 위로 올린다) */
   layoutChanged(): void;
   /** 탭이 키보드 포커스를 받았다 */
@@ -54,16 +55,6 @@ export interface ContentArea {
  * 에이전트 세션 하나의 탭 묶음. 따로 창을 띄우지 않고 사람 창 안에 두며, 사람이 패널에서 고를 때만 보인다
  * (spec-embedded-sessions, ADR-0009). 사람 창과 같은 파티션을 써서 로그인을 공유한다. 탭은 에이전트가 CDP로 만든다.
  */
-/** 탭을 닫아도 webContents는 비동기로 없어진다: 그 끝을 기다리는 최대 시간 */
-const TAB_GONE_WAIT_MS = 2_000;
-
-/** 주어진 webContents가 모두 destroyed되면 풀리는 약속(최대 TAB_GONE_WAIT_MS) */
-function tabsGone(ids: number[]): Promise<void> {
-  const waits = ids.map((id) => webContents.fromId(id)).filter((c) => c !== undefined && !c.isDestroyed())
-    .map((c) => new Promise<void>((ok) => c!.once('destroyed', () => ok())));
-  return Promise.race([Promise.all(waits).then(() => undefined), new Promise<void>((ok) => setTimeout(ok, TAB_GONE_WAIT_MS))]);
-}
-
 export function createAgentSession(sessionId: string, host: BrowserWindow, area: ContentArea, events: AgentSessionEvents): AgentSession {
   const targetIds = new Map<number, string>();
   const contentsIds = new Set<number>();
@@ -125,7 +116,7 @@ export function createAgentSession(sessionId: string, host: BrowserWindow, area:
   const close = () => {
     if (closed) return;
     closed = true;
-    const gone = tabsGone(tabs.webContentsIds);
+    const gone = tabsGone(tabs.webContentsIds, (id) => webContents.fromId(id));
     tabs.destroy(); // 탭마다 tabRemoved를 알린다
     events.closed(sessionId, gone);
   };

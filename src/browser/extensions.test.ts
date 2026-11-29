@@ -416,3 +416,23 @@ describe('확장 내리기 후속 검증 2회차', () => {
     expect(JSON.parse(readFileSync(join(prof, EXTENSIONS_FILE_NAME), 'utf8')).extensions).toEqual([{ path: dir, enabled: false }]);
   });
 });
+
+describe('확장 내리기 후속 검증 3회차', () => {
+  it('C2: 사람이 끈 확장에서 "다시 읽기"를 눌러도(읽을 수 있어도) 꺼짐 그대로이고 Electron에 읽히지 않는다', async () => {
+    const root = profile();
+    const dir = extDir(root, 'off3');
+    const prof = profile();
+    const loader = fakeLoader();
+    const m = new ExtensionManager(loader, prof, () => undefined);
+    await m.add(dir);
+    await m.setEnabled(dir, false);
+    await m.reload(dir);
+    expect(m.rows()[0]).toEqual(expect.objectContaining({ enabled: false, state: 'disabled' }));
+    expect(loader.loaded.size).toBe(0);
+    expect(JSON.parse(readFileSync(join(prof, EXTENSIONS_FILE_NAME), 'utf8')).extensions).toEqual([{ path: dir, enabled: false }]);
+    await m.suspend(); // 세션 중에 눌러도 마찬가지
+    await m.reload(dir);
+    await m.resume();
+    expect(loader.loaded.size).toBe(0);
+  });
+});

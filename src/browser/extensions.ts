@@ -185,6 +185,7 @@ export class ExtensionManager {
     return this.run(async () => {
       const row = this.find(path);
       if (!row) return;
+      if (!row.enabled) return; // 사람이 끈 확장은 다시 읽기로 켜지 않는다(후속 검증 3회차). 켜기는 켜기 단추로 한다
       this.unload(row);
       await this.loadKeepingEnabled(row); // 다시 읽기를 눌러 실패해도 켜기는 그대로(후속 C2)
       this.changed(true);
