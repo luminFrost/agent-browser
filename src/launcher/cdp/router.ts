@@ -1,6 +1,6 @@
 import type { CdpMessage, CdpPipe } from '../cdpPipe';
 import type { Connection } from './connection';
-import { ContextRegistry, filterContextEvent, type ExecutionContext } from './contexts';
+import { ContextRegistry, filterContextEvent, isExtensionUrl, WATCH_SOURCE } from './contexts';
 import { SessionScope, type TabActions } from './scope';
 import type { TargetInfo } from './types';
 
@@ -44,6 +44,8 @@ export class Router {
   private readonly contexts = new Map<string, ContextRegistry>();
   /** 세션 탭마다 런처가 따로 붙어 Runtime을 켠 세션: 에이전트가 Runtime을 켜지 않아도 모든 문맥을 안다 */
   private readonly watchers = new Map<string, Promise<string | undefined>>();
+  /** 에이전트에게 주지 않고 런처가 뗀 확장 출처 자식 세션 */
+  private readonly withheld = new Set<string>();
 
   constructor(readonly pipe: CdpPipe) {
     pipe.on('message', (m: CdpMessage) => this.onMessage(m));
@@ -63,7 +65,12 @@ export class Router {
 
   scope(id: string): SessionScope | undefined { return this.scopes.get(id); }
 
-  removeScope(id: string): void { this.scopes.delete(id); }
+  removeScope(id: string): void {
+    const scope = this.scopes.get(id);
+    this.scopes.delete(id);
+    // 세션을 끝내면 tabRemoved보다 먼저 범위가 없어진다: 그 탭의 감시 세션을 여기서 거둔다
+    for (const targetId of scope?.targets ?? []) this.unwatchIfUnowned(targetId);
+  }
 
   /**
    * 소유권 알림(page targetId)을 받아 범위에 더한다. 짝이 되는 tab 대상을 먼저 더한다:
@@ -130,10 +137,7 @@ export class Router {
     const attached = await this.pipe.send('Target.attachToTarget', { targetId, flatten: true }).catch(() => undefined);
     const sessionId = attached?.sessionId as string | undefined;
     if (!sessionId) return undefined;
-    this.internalSessions.set(sessionId, (m) => {
-      if (m.method === 'Runtime.executionContextCreated') reg.record(m.params?.context as ExecutionContext);
-      if (m.method === 'Debugger.scriptParsed') filterContextEvent(m, reg);
-    });
+    this.internalSessions.set(sessionId, (m) => { filterContextEvent(m, reg, WATCH_SOURCE); });
     // 이미 있는 문맥은 응답 전에 executionContextCreated로 온다
     await this.pipe.send('Runtime.enable', {}, sessionId).catch(() => undefined);
     return sessionId;
@@ -287,19 +291,38 @@ export class Router {
     if (internal) return internal(m);
     const owner = this.sessionOwners.get(m.sessionId as string);
     if (!owner) return;
-    // 자식 세션(iframe·worker)은 부모 세션의 주인 것이다
+    // 자식 세션(iframe·worker)은 부모 세션의 주인 것이다. 확장 출처 자식(확장 페이지 iframe)은 주지 않고 뗀다(F-CP-10)
     if (m.method === 'Target.attachedToTarget' && typeof m.params?.sessionId === 'string') {
+      const info = m.params.targetInfo as TargetInfo | undefined;
+      if (isExtensionUrl(info?.url)) {
+        this.withheld.add(m.params.sessionId);
+        this.pipe.send('Target.detachFromTarget', { sessionId: m.params.sessionId }).catch(() => undefined);
+        return;
+      }
       this.own(m.params.sessionId, owner);
-      const child = (m.params.targetInfo as TargetInfo | undefined)?.targetId;
-      if (child) this.sessionTargets.set(m.params.sessionId, child);
+      if (info?.targetId) this.sessionTargets.set(m.params.sessionId, info.targetId);
     }
     if (m.method === 'Target.detachedFromTarget' && typeof m.params?.sessionId === 'string') {
+      if (this.withheld.delete(m.params.sessionId)) return; // 런처가 뗀 확장 출처 자식: 붙은 것도 알리지 않았다
+      this.contextsForSession(m.params.sessionId).drop(m.params.sessionId);
       this.sessionOwners.delete(m.params.sessionId);
       this.sessionTargets.delete(m.params.sessionId);
       owner.sessions.delete(m.params.sessionId);
     }
-    const shown = filterContextEvent(m, this.contextsForSession(m.sessionId as string));
+    const shown = filterContextEvent(m, this.contextsForSession(m.sessionId as string), m.sessionId as string);
     if (shown) owner.deliverEvent(shown);
+  }
+
+  /** 대상이 확장 출처가 됐다: 에이전트에게 준 그 대상의 세션을 빼앗아 뗀다(이후 이벤트는 주인이 없어 버려진다) */
+  private revokeSessions(targetId: string): void {
+    for (const [sessionId, target] of this.sessionTargets) {
+      if (target !== targetId) continue;
+      const owner = this.sessionOwners.get(sessionId);
+      if (!owner) continue; // 런처 자신의 세션은 그대로
+      this.sessionOwners.delete(sessionId);
+      owner.sessions.delete(sessionId);
+      this.pipe.send('Target.detachFromTarget', { sessionId }).catch(() => undefined);
+    }
   }
 
   private onBrowserEvent(m: CdpMessage): void {
@@ -309,6 +332,7 @@ export class Router {
       case 'Target.targetInfoChanged': {
         const info = params.targetInfo as TargetInfo;
         this.targetInfos.set(info.targetId, info);
+        if (isExtensionUrl(info.url)) this.revokeSessions(info.targetId);
         for (const s of this.scopes.values()) if (s.owns(info.targetId)) for (const c of s.connections) c.onTargetEvent(m);
         return;
       }
@@ -316,6 +340,7 @@ export class Router {
         const targetId = params.targetId as string;
         for (const s of this.scopes.values()) if (s.owns(targetId)) for (const c of s.connections) c.onTargetEvent(m);
         this.targetInfos.delete(targetId);
+        this.unwatchIfUnowned(targetId);
         this.contexts.delete(targetId);
         return;
       }
@@ -335,6 +360,7 @@ export class Router {
         const sessionId = params.sessionId as string;
         const owner = this.sessionOwners.get(sessionId);
         this.sessionOwners.delete(sessionId);
+        this.contextsForSession(sessionId).drop(sessionId);
         this.sessionTargets.delete(sessionId);
         this.contexts.delete(`session:${sessionId}`);
         owner?.sessions.delete(sessionId);

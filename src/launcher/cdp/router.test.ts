@@ -91,3 +91,42 @@ describe('Router (검증 3회차)', () => {
     expect(scope.owns('P')).toBe(false);
   });
 });
+
+describe('Router (확장 숨김 검증 1회차 Major-1: 확장 출처 자식 대상)', () => {
+  const ownedPage = () => {
+    const pipe = new FakePipe();
+    const router = new Router(pipe as unknown as CdpPipe);
+    const a = fakeConn('A');
+    router.forward(a.conn, { id: 1, method: 'Target.attachToTarget', params: { targetId: 'P', flatten: true } });
+    pipe.emitBrowser(attachedEvent('PS', 'P'));
+    return { pipe, router, a };
+  };
+  const child = (sessionId: string, targetId: string, url: string): CdpMessage => ({ sessionId: 'PS', method: 'Target.attachedToTarget', params: { sessionId, targetInfo: { targetId, type: 'iframe', title: '', url }, waitingForDebugger: false } });
+
+  it('chrome-extension:// 자식 대상의 attachedToTarget은 주지 않고, 그 세션은 주인이 없으며 런처가 뗀다', () => {
+    const { pipe, router, a } = ownedPage();
+    pipe.emitBrowser(child('XS', 'X', 'chrome-extension://abc/frame.html'));
+    pipe.emitBrowser({ sessionId: 'XS', method: 'Runtime.executionContextCreated', params: { context: { id: 1, origin: 'chrome-extension://abc', name: '' } } });
+    expect(a.got.filter((m) => JSON.stringify(m).includes('chrome-extension'))).toEqual([]);
+    expect(router.ownerOf('XS')).toBeUndefined();
+    expect(pipe.calls.some((c) => c.method === 'Target.detachFromTarget' && c.params.sessionId === 'XS')).toBe(true);
+  });
+
+  it('웹 자식 대상은 그대로 그 연결 것이다', () => {
+    const { pipe, router, a } = ownedPage();
+    pipe.emitBrowser(child('WS', 'W', 'http://127.0.0.1:1/frame'));
+    expect(router.ownerOf('WS')).toBe(a.conn);
+    expect(a.got.some((m) => m.method === 'Target.attachedToTarget' && m.params?.sessionId === 'WS')).toBe(true);
+  });
+
+  it('이미 준 자식 대상이 chrome-extension://으로 바뀌면 그 세션을 빼앗아 떼고, 이벤트를 주지 않는다', () => {
+    const { pipe, router, a } = ownedPage();
+    pipe.emitBrowser(child('WS', 'W', 'http://127.0.0.1:1/frame'));
+    pipe.emitBrowser({ method: 'Target.targetInfoChanged', params: { targetInfo: { targetId: 'W', type: 'iframe', title: '', url: 'chrome-extension://abc/frame.html' } } });
+    expect(router.ownerOf('WS')).toBeUndefined();
+    expect(pipe.calls.some((c) => c.method === 'Target.detachFromTarget' && c.params.sessionId === 'WS')).toBe(true);
+    const before = a.got.length;
+    pipe.emitBrowser({ sessionId: 'WS', method: 'Runtime.consoleAPICalled', params: { executionContextId: 1, args: [] } });
+    expect(a.got.length).toBe(before);
+  });
+});

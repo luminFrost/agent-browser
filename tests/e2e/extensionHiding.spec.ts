@@ -131,3 +131,45 @@ test('H3: 에이전트에게 확장 대상·등록 길이 없다', async () => {
   expect((await c.call('Page.navigate', { url: `chrome-extension://${id}/manifest.json` }, sid)).error?.message).toContain('이 주소로는 이동할 수 없다');
   c.close();
 });
+
+test('H2-다른 사이트: 프로세스가 바뀌어 문맥 id를 다시 써도, 새 페이지 문맥·격리 세계는 쓸 수 있고 확장 문맥은 숨는다(검증 1회차 Major-2)', async () => {
+  const { c, sid, targetId } = await agentOnPage();
+  const frame = () => c.send('Page.getFrameTree', {}, sid).then((r) => (r.frameTree as { frame: { id: string } }).frame.id);
+  // 지난 프로세스에서 문맥을 여럿 만든다(새 프로세스의 id와 겹치게)
+  for (const n of [1, 2, 3]) await c.send('Page.createIsolatedWorld', { frameId: await frame(), worldName: `old-${n}` }, sid);
+  const before = await rawContexts(targetId);
+  const other = server.base.replace('127.0.0.1', 'localhost');
+  await c.send('Page.navigate', { url: `${other}/a` }, sid);
+  await waitFor(async () => ((await c.call('Runtime.evaluate', { expression: 'location.host + document.readyState', returnByValue: true }, sid)).result?.result as { value?: string } | undefined)?.value === `${new URL(other).host}complete`, '다른 사이트 읽음');
+  await new Promise((r) => setTimeout(r, 500));
+  const after = await rawContexts(targetId);
+  const main = after.find((x) => x.auxData?.isDefault && x.origin === other.replace(/\/$/, ''))!;
+  const ext = after.find((x) => x.origin.startsWith('chrome-extension://'))!;
+  test.info().annotations.push({ type: 'ids', description: JSON.stringify({ before: before.map((x) => [x.id, x.origin]), after: after.map((x) => [x.id, x.origin]) }) });
+  expect(ext, '새 사이트에도 확장 문맥').toBeDefined();
+  // 새 주 문맥과 새 격리 세계는 id로 쓸 수 있다
+  expect((await c.call('Runtime.evaluate', { expression: '40 + 2', contextId: main.id, returnByValue: true }, sid)).result?.result).toEqual({ type: 'number', value: 42, description: '42' });
+  const worlds: number[] = [];
+  for (const n of [1, 2, 3, 4]) worlds.push((await c.send('Page.createIsolatedWorld', { frameId: await frame(), worldName: `new-${n}` }, sid)).executionContextId as number);
+  for (const w of worlds) expect((await c.call('Runtime.evaluate', { expression: '7', contextId: w, returnByValue: true }, sid)).error?.message, `격리 세계 ${w}`).toBeUndefined();
+  // 새 확장 문맥은 여전히 숨는다
+  expect((await c.call('Runtime.evaluate', { expression: '1', contextId: ext.id }, sid)).error?.message).toBe(HIDDEN);
+  c.close();
+});
+
+test('H2-확장 iframe: 에이전트 탭 안 chrome-extension:// iframe은 자식 대상으로 주지 않고, 그 안에서 확장 권한을 쓸 길이 없다(검증 1회차 Major-1)', async () => {
+  const { c, sid } = await agentOnPage();
+  const id = (await app.request({ type: 'extensions' }, 'extensions')).items[0].id;
+  await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sid);
+  await c.send('Runtime.evaluate', { expression: `(() => { const f = document.createElement('iframe'); f.src = 'chrome-extension://${id}/frame.html'; document.body.append(f); })()` }, sid);
+  await new Promise((r) => setTimeout(r, 2000));
+  const children = c.events.filter((e) => e.sessionId === sid && e.method === 'Target.attachedToTarget').map((e) => e.params as { sessionId: string; targetInfo: { url: string } });
+  test.info().annotations.push({ type: 'children', description: JSON.stringify(children.map((x) => x.targetInfo.url)) });
+  expect(children.filter((x) => x.targetInfo.url.startsWith('chrome-extension://'))).toEqual([]);
+  for (const child of children) {
+    const r = await c.call('Runtime.evaluate', { expression: 'typeof chrome !== "undefined" && typeof chrome.tabs', returnByValue: true }, child.sessionId);
+    expect((r.result?.result as { value?: unknown } | undefined)?.value).not.toBe('object');
+  }
+  expect(JSON.stringify(c.events.filter((e) => e.sessionId !== sid && e.sessionId !== undefined))).not.toContain('chrome-extension://');
+  c.close();
+});
