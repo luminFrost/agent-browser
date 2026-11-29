@@ -343,3 +343,33 @@ test('H4: 확장이 에이전트 탭을 chrome-extension://로 옮기면 그 대
   c.close();
   c2.close();
 });
+
+test('F3: 확장 주소를 가져오는 페이지에서 Network·Page 이벤트에 확장 주소·id가 실리지 않는다(검증 1회차 F3)', async () => {
+  const { c, sid } = await agentOnPage();
+  await c.send('Network.enable', {}, sid);
+  const id = (await app.request({ type: 'extensions' }, 'extensions')).items[0].id;
+  await c.send('Runtime.evaluate', { expression: `fetch('chrome-extension://${id}/frame.html').then((r) => r.status, (e) => String(e))`, awaitPromise: true }, sid);
+  await c.send('Runtime.evaluate', { expression: `(() => { const f = document.createElement('iframe'); f.src = 'chrome-extension://${id}/frame.html'; document.body.append(f); })()` }, sid);
+  await sleep(1500);
+  const mine = c.events.filter((e) => e.sessionId === sid);
+  expect(mine.some((e) => e.method.startsWith('Network.')), 'Network 이벤트는 온다(시험이 헛돌지 않게)').toBe(true);
+  expect(JSON.stringify(c.events)).not.toContain(id);
+  expect(await valueIn(c, sid, '1 + 1')).toBe(2);
+  c.close();
+});
+
+test('F6: 확장 스크립트에서만 멈추면(예외 멈춤) 에이전트 탭이 멈춘 채 남지 않는다(검증 1회차 F6)', async () => {
+  const s = await createSession(app);
+  const { c, sid } = await attachAgent(s);
+  await c.send('Debugger.setPauseOnExceptions', { state: 'all' }, sid);
+  await goTo(c, sid, `${server.base}/b`);
+  await c.send('Runtime.evaluate', { expression: 'window.__ticks = 0; setInterval(() => window.__ticks++, 50)' }, sid);
+  await sleep(1500); // 콘텐츠 스크립트의 잡히는 예외(800ms 뒤)까지
+  expect(c.events.filter((e) => e.sessionId === sid && e.method === 'Debugger.paused')).toEqual([]);
+  // 멈춰 있어도 evaluate는 답한다: 페이지 타이머가 도는지로 본다
+  const ticks = async () => Number(await valueIn(c, sid, 'window.__ticks'));
+  const first = await ticks();
+  await sleep(500);
+  expect(await ticks(), '페이지가 멈추지 않았다(타이머가 돈다)').toBeGreaterThan(first);
+  c.close();
+});

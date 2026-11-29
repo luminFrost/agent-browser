@@ -180,3 +180,17 @@ describe('Router (spec-ext-hiding H4·H5·F3: 확장 주소 대상과 자식 감
     expect(pipe.calls.some((c) => c.method === 'Fetch.continueRequest' && c.params.requestId === 'q1')).toBe(true);
   });
 });
+
+describe('Router (검증 1회차 F6: 확장 프레임만 있는 멈춤)', () => {
+  it('주지 않은 Debugger.paused는 런처가 그 세션에서 resume한다. 보여 준 멈춤은 건드리지 않는다', () => {
+    const pipe = new FakePipe();
+    const router = new Router(pipe as unknown as CdpPipe);
+    const a = fakeConn('A');
+    router.forward(a.conn, { id: 1, method: 'Target.attachToTarget', params: { targetId: 'P', flatten: true } });
+    pipe.emitBrowser(attachedEvent('PS', 'P'));
+    pipe.emitBrowser({ sessionId: 'PS', method: 'Debugger.paused', params: { callFrames: [{ location: { scriptId: 's1' }, url: 'http://127.0.0.1:1/a.js' }], reason: 'other' } });
+    expect(pipe.calls.some((c) => c.method === 'Debugger.resume')).toBe(false);
+    pipe.emitBrowser({ sessionId: 'PS', method: 'Debugger.paused', params: { callFrames: [{ location: { scriptId: 's2' }, url: 'chrome-extension://abc/cs.js' }], reason: 'exception' } });
+    expect(pipe.calls.some((c) => c.method === 'Debugger.resume')).toBe(true);
+  });
+});

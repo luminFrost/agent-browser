@@ -376,6 +376,8 @@ export class Router {
     const requestId = m.params?.requestId;
     if (m.method === 'Fetch.requestPaused' && typeof requestId === 'string') this.pipe.send('Fetch.continueRequest', { requestId }, sessionId).catch(() => undefined);
     if (m.method === 'Fetch.authRequired' && typeof requestId === 'string') this.pipe.send('Fetch.continueWithAuth', { requestId, authChallengeResponse: { response: 'Default' } }, sessionId).catch(() => undefined);
+    // 확장 프레임에서만 멈췄다: 에이전트는 멈춘 줄 모르니(그리고 resume은 허용 밖) 런처가 이어 간다(검증 1회차 F6)
+    if (m.method === 'Debugger.paused') this.pipe.send('Debugger.resume', {}, sessionId).catch(() => undefined);
   }
 
   /** 대상이 확장 출처가 됐다: 에이전트에게 준 그 대상의 세션을 빼앗아 뗀다(이후 이벤트는 주인이 없어 버려진다) */

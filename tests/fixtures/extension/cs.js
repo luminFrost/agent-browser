@@ -4,3 +4,5 @@
 document.documentElement.dataset.ext = 'cs';
 globalThis.__extWorld = true;
 setTimeout(() => console.log('ext-log', { secret: 1 }), 300);
+// 잡히는 예외(F6): 에이전트가 setPauseOnExceptions all이면 확장 프레임에서만 멈춘다
+setTimeout(() => { try { throw new Error('ext-throw'); } catch { /* 시험용 */ } }, 800);
