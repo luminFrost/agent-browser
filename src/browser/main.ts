@@ -18,7 +18,7 @@ import {
   addBookmark, addFolder, findById, findByUrl, isFolder, moveNode, readBookmarks, removeBookmark, renameNode, writeBookmarks, type BookmarkNode,
 } from './bookmarks';
 import { readZoom, writeZoom, zoomCss } from './zoom';
-import { ExtensionManager } from './extensions';
+import { ExtensionManager, type ExtensionLoader } from './extensions';
 import type { BrowserReply, LauncherToBrowser, WindowInfo } from '../shared/ipc';
 
 const QUARANTINE_DIR_NAME = 'quarantine';
@@ -174,6 +174,15 @@ const openBookmark = (id: string, newTab: boolean) => {
  * 사람 창 UI는 기본 세션이라 확장이 닿지 않는다. 에이전트 쪽 길(ipc·제어 API)은 만들지 않는다(P-13)
  */
 let extensions: ExtensionManager | undefined;
+/** 시험용: 확장 읽기를 이만큼 늦춘다(느린 확장 흉내, 검증 1회차 F5). 사람이 쓰는 앱에는 이 변수가 없다 */
+const delayedLoader = (loader: Electron.Extensions): ExtensionLoader => {
+  const ms = Number(process.env.AGENT_BROWSER_EXTENSION_LOAD_DELAY_MS ?? 0);
+  if (!(ms > 0)) return loader;
+  return {
+    loadExtension: async (path, options) => { await new Promise((r) => setTimeout(r, ms)); return loader.loadExtension(path, options); },
+    removeExtension: (id) => loader.removeExtension(id),
+  };
+};
 /** 확장 폴더: 사람이 창에서 고른 것. 시험은 창 대신 AGENT_BROWSER_EXTENSION_DIR을 준다 */
 const pickExtensionDir = async (): Promise<string | undefined> => {
   if (process.env.AGENT_BROWSER_EXTENSION_DIR) return process.env.AGENT_BROWSER_EXTENSION_DIR;
@@ -479,7 +488,7 @@ app.whenReady().then(async () => {
   shared.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   shared.setPermissionCheckHandler(() => false);
   installFormGate(shared, sessionOfContents, approvals);
-  extensions = new ExtensionManager(shared.extensions, app.getPath('userData'), (rows) => human?.showExtensions(rows));
+  extensions = new ExtensionManager(delayedLoader(shared.extensions), app.getPath('userData'), (rows) => human?.showExtensions(rows));
   await extensions.loadAll(); // 사람 탭을 만들기 전에(F-BR-12). 오래 걸리면 EXTENSION_START_WAIT_MS까지만 기다린다(F5)
   installDownloadGate(shared, {
     sessionOf: sessionOfContents,

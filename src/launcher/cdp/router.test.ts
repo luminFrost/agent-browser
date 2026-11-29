@@ -154,13 +154,71 @@ describe('Router (spec-ext-hiding H4·H5·F3: 확장 주소 대상과 자식 감
     expect(a.got).toEqual([]);
   });
 
-  it('자기 탭의 주 프레임이 확장 주소로 가기 시작하면 그 이벤트를 주지 않고 세션을 빼앗는다', () => {
+  it('자기 탭의 주 프레임이 확장 주소로 가기 시작하면 그 이벤트는 주지 않되 세션은 그대로다(막힌 이동일 수 있다, 검증 3회차 Major-2)', () => {
     const { pipe, router, a } = ownedPage();
     const before = a.got.length;
     pipe.emitBrowser({ sessionId: 'PS', method: 'Page.frameStartedNavigating', params: { frameId: 'P', url: 'chrome-extension://abc/frame.html', loaderId: 'L' } });
+    expect(router.ownerOf('PS')).toBe(a.conn);
+    expect(detached(pipe, 'PS')).toBe(false);
+    expect(a.got.length).toBe(before);
+  });
+
+  it('주 프레임이 확장 주소로 커밋되면(frameNavigated) 세션을 빼앗고 에이전트에게 detachedFromTarget을 알린다(검증 3회차 Major-2)', () => {
+    const { pipe, router, a } = ownedPage();
+    pipe.emitBrowser({ sessionId: 'PS', method: 'Page.frameNavigated', params: { frame: { id: 'P', url: 'chrome-extension://abc/frame.html' }, type: 'Navigation' } });
     expect(router.ownerOf('PS')).toBeUndefined();
     expect(detached(pipe, 'PS')).toBe(true);
-    expect(a.got.length).toBe(before);
+    expect(router.targetOfSession('PS')).toBeUndefined();
+    expect(a.got.filter((m) => m.method === 'Target.detachedFromTarget')).toEqual([{ method: 'Target.detachedFromTarget', params: { sessionId: 'PS', targetId: 'P' } }]);
+    expect(JSON.stringify(a.got)).not.toContain('chrome-extension');
+  });
+
+  it('빼앗은 자식 세션의 detachedFromTarget은 부모 세션으로 알린다', () => {
+    const { pipe, router, a } = ownedPage();
+    pipe.emitBrowser({ sessionId: 'PS', method: 'Target.attachedToTarget', params: { sessionId: 'WS', targetInfo: { targetId: 'W', type: 'iframe', title: '', url: 'http://127.0.0.1:1/frame' }, waitingForDebugger: false } });
+    pipe.emitBrowser({ method: 'Target.targetInfoChanged', params: { targetInfo: { targetId: 'W', type: 'iframe', title: '', url: 'chrome-extension://abc/frame.html' } } });
+    expect(router.ownerOf('WS')).toBeUndefined();
+    expect(a.got.filter((m) => m.method === 'Target.detachedFromTarget')).toEqual([{ sessionId: 'PS', method: 'Target.detachedFromTarget', params: { sessionId: 'WS', targetId: 'W' } }]);
+  });
+
+  it('확장 주소가 아닌 웹 이벤트는 그 글자가 쿼리·문구에 들어 있어도 준다(검증 3회차 Major-1)', () => {
+    const { pipe, a } = ownedPage();
+    const before = a.got.length;
+    pipe.emitBrowser({ sessionId: 'PS', method: 'Page.frameNavigated', params: { frame: { id: 'P', url: 'https://ex.com/?next=chrome-extension://abc/' }, type: 'Navigation' } });
+    pipe.emitBrowser({ sessionId: 'PS', method: 'Page.javascriptDialogOpening', params: { url: 'https://ex.com/', message: 'open chrome-extension://abc/ please', type: 'alert' } });
+    pipe.emitBrowser({ sessionId: 'PS', method: 'Network.requestWillBeSent', params: { requestId: 'r3', request: { url: 'https://ex.com/a', headers: { Referer: 'chrome-extension://abc/x' } } } });
+    expect(a.got.length).toBe(before + 3);
+    // 웹 주소의 가로챈 요청은 에이전트에게 가고 런처가 대신 이어 보내지 않는다
+    pipe.emitBrowser({ sessionId: 'PS', method: 'Fetch.requestPaused', params: { requestId: 'q2', request: { url: 'https://ex.com/?u=chrome-extension://abc/' } } });
+    expect(a.got.length).toBe(before + 4);
+    expect(pipe.calls.some((c) => c.method === 'Fetch.continueRequest' && c.params.requestId === 'q2')).toBe(false);
+  });
+
+  it('attach 응답이 먼저 와 성공을 받은 뒤 확장 주소로 드러나면 에이전트에게 detachedFromTarget을 알린다', () => {
+    const pipe = new FakePipe();
+    const router = new Router(pipe as unknown as CdpPipe);
+    const a = fakeConn('A');
+    router.forward(a.conn, { id: 8, method: 'Target.attachToTarget', params: { targetId: 'X', flatten: true } });
+    const sent = pipe.raw.find((m) => m.method === 'Target.attachToTarget')!;
+    pipe.emitBrowser({ id: sent.id, result: { sessionId: 'XS' } });
+    pipe.emitBrowser({ method: 'Target.attachedToTarget', params: { sessionId: 'XS', targetInfo: { targetId: 'X', type: 'page', title: '', url: 'chrome-extension://abc/frame.html' }, waitingForDebugger: false } });
+    expect(router.ownerOf('XS')).toBeUndefined();
+    expect(a.got.at(-1)).toEqual({ method: 'Target.detachedFromTarget', params: { sessionId: 'XS', targetId: 'X' } });
+    pipe.emitBrowser({ method: 'Target.detachedFromTarget', params: { sessionId: 'XS' } });
+    expect(a.got.filter((m) => m.method === 'Target.detachedFromTarget').length).toBe(1);
+  });
+
+  it('attach 사이에 숨긴(withheld) 세션은 뒤이은 attach 응답으로 되살아나지 않고, 에이전트에게는 오류로 답한다(검증 3회차 Major-3)', () => {
+    const pipe = new FakePipe();
+    const router = new Router(pipe as unknown as CdpPipe);
+    const a = fakeConn('A');
+    router.forward(a.conn, { id: 7, method: 'Target.attachToTarget', params: { targetId: 'X', flatten: true } });
+    pipe.emitBrowser({ method: 'Target.attachedToTarget', params: { sessionId: 'XS', targetInfo: { targetId: 'X', type: 'page', title: '', url: 'chrome-extension://abc/frame.html' }, waitingForDebugger: false } });
+    const sent = pipe.raw.find((m) => m.method === 'Target.attachToTarget')!;
+    pipe.emitBrowser({ id: sent.id, result: { sessionId: 'XS' } });
+    expect(router.ownerOf('XS')).toBeUndefined();
+    expect(a.conn.sessions.has('XS')).toBe(false);
+    expect(a.got).toEqual([{ id: 7, error: { code: -32000, message: 'agent-browser: 확장 프로그램 페이지인 탭에는 붙을 수 없다' } }]);
   });
 
   it('자식 프레임이 확장 주소로 가는 Page 이벤트는 주지 않되 세션은 그대로다(확장 iframe은 따로 막힌다)', () => {

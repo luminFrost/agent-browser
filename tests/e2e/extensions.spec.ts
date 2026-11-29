@@ -1,6 +1,7 @@
 // 카드 20261128-ext-hiding E1~E3: 직접 만든 확장 연결(F-BR-12, DOC-03-UI SCR-18).
 // 시험은 폴더 고르기 창 대신 AGENT_BROWSER_EXTENSION_DIR을 쓴다(북마크 파일과 같은 방식)
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { generateKeyPairSync } from 'node:crypto';
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { createSession, evaluate, humanUi, launch, setFollow, shown, targets, tempDir, waitFor } from './helpers';
@@ -15,6 +16,7 @@ test.beforeAll(async () => { server = await startTestServer(); });
 test.afterAll(async () => { await server.close(); });
 test.afterEach(async () => {
   delete process.env.AGENT_BROWSER_EXTENSION_DIR;
+  delete process.env.AGENT_BROWSER_EXTENSION_LOAD_DELAY_MS;
   await app?.stop();
   app = undefined;
 });
@@ -143,4 +145,51 @@ test('F4: 따라 보기가 켜져 있어도 에이전트가 움직였다고 확�
   await new Promise((r) => setTimeout(r, 1000));
   expect(await screenOpen(app)).toBe(true);
   expect((await shown(app)).view).toBe('human');
+});
+
+/** 시험 확장을 복사하고 manifest에 key를 넣는다: 같은 key면 다른 폴더라도 같은 확장 id가 된다 */
+function keyedCopy(key: string): string {
+  const dir = join(tempDir(), 'ext');
+  cpSync(EXT, dir, { recursive: true });
+  const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as Record<string, unknown>;
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...m, key }));
+  return dir;
+}
+
+test('F2: 꺼 둔 확장과 같은 확장(id)을 다른 폴더로 더해도 하나만 남고 꺼진 그대로이며, 이어 누른 조작은 차례대로 끝난다(검증 1회차 F2)', async () => {
+  const key = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const a = keyedCopy(key);
+  const b = keyedCopy(key);
+  const profile = tempDir();
+  writeFileSync(join(profile, 'extensions.json'), JSON.stringify({ extensions: [{ path: a, enabled: true }] }));
+  process.env.AGENT_BROWSER_EXTENSION_DIR = b;
+  app = await launch({ userDataDir: profile, hidden: false });
+  expect((await rows(app)).map((r) => r.state)).toEqual(['loaded']);
+  await command(app, { cmd: 'extensionToggle', path: a, on: false });
+  await waitFor(async () => (await rows(app!))[0].state === 'disabled', '꺼짐');
+  await command(app, { cmd: 'extensionAdd' }); // 같은 id, 다른 폴더
+  await new Promise((r) => setTimeout(r, 1000));
+  expect(await rows(app)).toEqual([expect.objectContaining({ path: a, enabled: false, state: 'disabled' })]);
+  expect(await markOn(app, '/a')).toBeNull(); // 화면은 꺼짐인데 실제로 돌면 안 된다
+  // 이어 누르기: 켜기·끄기·켜기·다시 읽기를 기다리지 않고 보낸다
+  for (const c of [{ cmd: 'extensionToggle', path: a, on: true }, { cmd: 'extensionToggle', path: a, on: false }, { cmd: 'extensionToggle', path: a, on: true }, { cmd: 'extensionReload', path: a }]) await command(app, c);
+  await waitFor(async () => (await rows(app!))[0].state === 'loaded', '마지막은 켜짐');
+  await new Promise((r) => setTimeout(r, 500));
+  expect(await rows(app)).toEqual([expect.objectContaining({ path: a, enabled: true, state: 'loaded' })]);
+  expect(saved(profile)).toEqual({ extensions: [{ path: a, enabled: true }] });
+  expect(await markOn(app, '/b')).toBe('cs');
+});
+
+test('F5: 읽기가 느린 확장이 있어도 앱은 최대 3초만 기다리고 뜬다. 그 확장은 읽기가 끝난 뒤 연 페이지부터 돈다(검증 1회차 F5, 사람 결정 11-29)', async () => {
+  const profile = tempDir();
+  writeFileSync(join(profile, 'extensions.json'), JSON.stringify({ extensions: [{ path: EXT, enabled: true }] }));
+  process.env.AGENT_BROWSER_EXTENSION_LOAD_DELAY_MS = '8000';
+  const started = Date.now();
+  app = await launch({ userDataDir: profile, hidden: false });
+  const took = Date.now() - started;
+  test.info().annotations.push({ type: 'launch-ms', description: String(took) });
+  expect(took, '8초 읽기를 다 기다리지 않는다').toBeLessThan(7000);
+  expect((await rows(app)).map((r) => r.state)).not.toEqual(['loaded']);
+  await waitFor(async () => (await rows(app!))[0]?.state === 'loaded', '느린 확장이 마저 읽힘', 15_000);
+  expect(await markOn(app, '/b')).toBe('cs');
 });

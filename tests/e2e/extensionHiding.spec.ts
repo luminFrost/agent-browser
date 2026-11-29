@@ -191,7 +191,7 @@ test('H2-다른 사이트: 프로세스가 바뀌어 문맥 id를 다시 써도,
 });
 
 test('H2-확장 iframe: 에이전트 탭 안 chrome-extension:// iframe은 자식 대상으로 주지 않고, 그 안에서 확장 권한을 쓸 길이 없다(검증 1회차 Major-1)', async () => {
-  const { c, sid } = await agentOnPage();
+  const { c, sid, targetId } = await agentOnPage();
   const id = (await app.request({ type: 'extensions' }, 'extensions')).items[0].id;
   await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sid);
   await c.send('Runtime.evaluate', { expression: `(() => { const f = document.createElement('iframe'); f.src = 'chrome-extension://${id}/frame.html'; document.body.append(f); })()` }, sid);
@@ -204,6 +204,22 @@ test('H2-확장 iframe: 에이전트 탭 안 chrome-extension:// iframe은 자�
     expect((r.result?.result as { value?: unknown } | undefined)?.value).not.toBe('object');
   }
   expect(JSON.stringify(c.events.filter((e) => e.sessionId !== sid && e.sessionId !== undefined))).not.toContain('chrome-extension://');
+  // 시험이 헛돌지 않게(검증 3회차): 에이전트 탭에는 확장 iframe이 아예 생기지 않는다(탭의 프레임 이동 막기, ADR-0006).
+  // 에이전트의 iframe도, 런처(시험)가 원본 CDP로 그 프레임을 옮겨도 생기지 않는 것을 직접 본다(11-29 이 Mac).
+  // 그래서 라우터의 확장 iframe 숨기기는 두 겹째 장치이고, router.test.ts가 본다
+  const raw = (await app.rawCdp.send('Target.attachToTarget', { targetId, flatten: true })).sessionId as string;
+  const tree = async () => JSON.stringify((await app.rawCdp.send('Page.getFrameTree', {}, raw)).frameTree);
+  const child = /"id":"([^"]+)","parentId"/.exec(await tree())?.[1];
+  if (child) await app.rawCdp.send('Page.navigate', { frameId: child, url: `chrome-extension://${id}/frame.html` }, raw).catch(() => undefined);
+  await sleep(1000);
+  const frames = await tree();
+  await app.rawCdp.send('Target.detachFromTarget', { sessionId: raw });
+  test.info().annotations.push({ type: 'frames', description: frames });
+  expect(frames, '에이전트 탭에 확장 iframe이 생기지 않는다').not.toContain(`chrome-extension://${id}`);
+  const after = c.events.filter((e) => e.sessionId === sid && e.method === 'Target.attachedToTarget').map((e) => (e.params.targetInfo as { url: string }).url);
+  expect(after.filter((u) => u.startsWith('chrome-extension://'))).toEqual([]);
+  expect(JSON.stringify(c.events)).not.toContain(`chrome-extension://${id}`);
+  expect(await valueIn(c, sid, '3 + 4')).toBe(7);
   c.close();
 });
 
@@ -389,4 +405,29 @@ test('H7: 확장이 켜진 채 chrome-devtools-mcp로 이동 중 wait_for·take_
     test.info().annotations.push({ type: 'blocked', description: JSON.stringify(blocked.slice(before)) });
     expect(blocked.slice(before).filter((b) => b.reason.includes('확장')), '확장 문구로 막힌 명령이 없다').toEqual([]);
   } finally { mcp.stop(); }
+});
+
+test('H4-막힌 이동: 페이지가 chrome-extension://로 가려다 막혀도 에이전트 세션은 그대로 쓴다(검증 3회차 Major-2)', async () => {
+  const { c, sid } = await agentOnPage();
+  const id = (await app.request({ type: 'extensions' }, 'extensions')).items[0].id;
+  await c.send('Runtime.evaluate', { expression: `location.href = 'chrome-extension://${id}/frame.html'` }, sid);
+  await sleep(1000);
+  expect(await valueIn(c, sid, 'location.pathname')).toBe('/b'); // 이동은 막혔다
+  expect(c.events.filter((e) => e.method === 'Target.detachedFromTarget')).toEqual([]);
+  expect(await valueIn(c, sid, '8 * 8')).toBe(64);
+  c.close();
+});
+
+test('H5-worker: 페이지의 worker 대상도 런처가 보고, 에이전트는 그 문맥을 contextId로도 쓴다', async () => {
+  const s = await createSession(app);
+  const { c, sid } = await attachAgent(s);
+  await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sid);
+  await goTo(c, sid, `${server.base}/withworker`);
+  const w = await waitFor(async () => c.events.find((e) => e.sessionId === sid && e.method === 'Target.attachedToTarget' && (e.params.targetInfo as { type: string }).type === 'worker')?.params, 'worker 붙음');
+  const wsid = w.sessionId as string;
+  await c.send('Runtime.enable', {}, wsid);
+  const ctx = await waitFor(async () => c.events.find((e) => e.sessionId === wsid && e.method === 'Runtime.executionContextCreated')?.params.context as Ctx | undefined, 'worker 문맥');
+  expect(await valueIn(c, wsid, 'typeof WorkerGlobalScope')).toBe('function');
+  await waitFor(async () => ((await c.call('Runtime.evaluate', { expression: '20 + 1', contextId: ctx.id, returnByValue: true }, wsid)).result?.result as { value?: unknown } | undefined)?.value === 21, 'worker 문맥을 id로 씀');
+  c.close();
 });

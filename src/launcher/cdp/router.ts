@@ -2,7 +2,7 @@ import type { CdpMessage, CdpPipe } from '../cdpPipe';
 import type { Connection } from './connection';
 import { ContextRegistry, filterContextEvent, isExtensionUrl } from './contexts';
 import { SessionScope, type TabActions } from './scope';
-import type { TargetInfo } from './types';
+import { blockedError, type TargetInfo } from './types';
 
 interface Pending {
   conn: Connection;
@@ -51,8 +51,12 @@ export class Router {
   private readonly watchTargets = new Map<string, string>();
   /** 런처 감시 세션 → autoAttach로 받은 자식 감시 세션 */
   private readonly watchChildren = new Map<string, Set<string>>();
-  /** 에이전트에게 주지 않고 런처가 뗀 확장 출처 자식 세션 */
+  /** 에이전트에게 주지 않고 런처가 뗀 확장 출처 세션: 그 detachedFromTarget도 주지 않는다 */
   private readonly withheld = new Set<string>();
+  /** 위 가운데 attach 응답이 아직 안 온 것: 응답이 와도 주인으로 삼지 않고 오류로 답한다(검증 3회차 Major-3) */
+  private readonly withheldAttach = new Set<string>();
+  /** 자식 세션 → 부모 세션(빼앗을 때 detachedFromTarget을 부모 세션으로 알린다) */
+  private readonly parentSession = new Map<string, string>();
 
   constructor(readonly pipe: CdpPipe) {
     pipe.on('message', (m: CdpMessage) => this.onMessage(m));
@@ -324,6 +328,14 @@ export class Router {
     this.pending.delete(m.id as number);
     // attach 응답: 이벤트가 먼저 와서 주인이 정해지지 않았다면 여기서 정한다
     const attached = m.result?.sessionId;
+    if (typeof attached === 'string' && this.withheldAttach.delete(attached)) {
+      // 붙는 사이에 확장 주소가 돼 런처가 뗐다: 성공으로 주지 않는다
+      if (p.attachTarget) this.takeAttach(p.attachTarget, p.conn);
+      const error = blockedError('확장 프로그램 페이지인 탭에는 붙을 수 없다');
+      if (p.internal) return p.internal.reject(new Error(error.message));
+      if (!p.conn.closed) p.conn.sendToClient({ id: p.clientId, error, ...(m.sessionId ? { sessionId: m.sessionId } : {}) });
+      return;
+    }
     if (typeof attached === 'string' && p.attachTarget) this.sessionTargets.set(attached, p.attachTarget);
     if (typeof attached === 'string' && !this.sessionOwners.has(attached)) {
       if (p.attachTarget) this.takeAttach(p.attachTarget, p.conn); // 이 요청의 대기 항목만 지운다
@@ -355,20 +367,23 @@ export class Router {
         return;
       }
       this.own(m.params.sessionId, owner);
+      this.parentSession.set(m.params.sessionId, m.sessionId as string);
       if (info?.targetId) this.sessionTargets.set(m.params.sessionId, info.targetId);
     }
     if (m.method === 'Target.detachedFromTarget' && typeof m.params?.sessionId === 'string') {
       if (this.withheld.delete(m.params.sessionId)) return; // 런처가 뗀 확장 출처 자식: 붙은 것도 알리지 않았다
       this.sessionOwners.delete(m.params.sessionId);
       this.sessionTargets.delete(m.params.sessionId);
+      this.parentSession.delete(m.params.sessionId);
       owner.sessions.delete(m.params.sessionId);
     }
     const sessionId = m.sessionId as string;
-    // 자기 탭(주 프레임)이 확장 주소로 가기 시작했다: targetInfoChanged를 기다리지 않고 바로 세션을 빼앗는다(H4)
+    // 자기 탭(주 프레임)이 확장 주소로 커밋됐다: targetInfoChanged를 기다리지 않고 세션을 빼앗는다(H4).
+    // 가기 시작(frameStartedNavigating)만으로는 빼앗지 않는다: 막힌 이동일 수 있다(검증 3회차 Major-2). 그 이벤트는 주소 칸 때문에 주지 않는다
     const target = this.sessionTargets.get(sessionId);
-    if ((m.method === 'Page.frameStartedNavigating' || m.method === 'Page.frameNavigated') && target) {
-      const frame = (m.method === 'Page.frameNavigated' ? m.params?.frame : m.params) as { id?: string; frameId?: string; url?: string; parentId?: string } | undefined;
-      if ((frame?.frameId ?? frame?.id) === target && !frame?.parentId && isExtensionUrl(frame?.url)) return this.revokeSessions(target);
+    if (m.method === 'Page.frameNavigated' && target) {
+      const frame = m.params?.frame as { id?: string; url?: string; parentId?: string } | undefined;
+      if (frame?.id === target && !frame.parentId && isExtensionUrl(frame.url)) return this.revokeSessions(target);
     }
     const shown = filterContextEvent(m, this.contextsForSession(sessionId));
     if (shown) return owner.deliverEvent(shown);
@@ -380,14 +395,22 @@ export class Router {
     if (m.method === 'Debugger.paused') this.pipe.send('Debugger.resume', {}, sessionId).catch(() => undefined);
   }
 
-  /** 대상이 확장 출처가 됐다: 에이전트에게 준 그 대상의 세션을 빼앗아 뗀다(이후 이벤트는 주인이 없어 버려진다) */
+  /**
+   * 대상이 확장 출처가 됐다: 에이전트에게 준 그 대상의 세션을 빼앗아 뗀다(이후 이벤트는 주인이 없어 버려진다).
+   * 에이전트에게는 detachedFromTarget을 알린다(자식이면 부모 세션으로). 알리지 않으면 도구가 세션이 살아 있다고 믿는다(검증 3회차 Major-2)
+   */
   private revokeSessions(targetId: string): void {
-    for (const [sessionId, target] of this.sessionTargets) {
+    for (const [sessionId, target] of [...this.sessionTargets]) {
       if (target !== targetId) continue;
       const owner = this.sessionOwners.get(sessionId);
       if (!owner) continue; // 런처 자신의 세션은 그대로
       this.sessionOwners.delete(sessionId);
+      this.sessionTargets.delete(sessionId);
       owner.sessions.delete(sessionId);
+      this.withheld.add(sessionId); // 브라우저의 detachedFromTarget은 이미 알렸으니 주지 않는다
+      const parent = this.parentSession.get(sessionId);
+      this.parentSession.delete(sessionId);
+      owner.deliverEvent({ method: 'Target.detachedFromTarget', params: { sessionId, targetId }, ...(parent ? { sessionId: parent } : {}) });
       this.pipe.send('Target.detachFromTarget', { sessionId }).catch(() => undefined);
     }
   }
@@ -417,10 +440,14 @@ export class Router {
         const targetId = info.targetId;
         // 붙는 사이에 확장 주소가 됐다: 에이전트 몫이면 주지 않고 뗀다(런처 자신의 세션은 internalSessions로 이미 갔다)
         if (isExtensionUrl(info.url) && (this.sessionOwners.has(sessionId) || this.pendingAttach.has(targetId))) {
-          const owner = this.sessionOwners.get(sessionId) ?? this.takeAttach(targetId);
+          const given = this.sessionOwners.get(sessionId); // 응답이 먼저 와 에이전트가 이미 성공을 받았다
+          const owner = given ?? this.takeAttach(targetId);
           this.sessionOwners.delete(sessionId);
+          this.sessionTargets.delete(sessionId);
           owner?.sessions.delete(sessionId);
           this.withheld.add(sessionId);
+          if (given) given.deliverEvent({ method: 'Target.detachedFromTarget', params: { sessionId, targetId } });
+          else this.withheldAttach.add(sessionId);
           this.pipe.send('Target.detachFromTarget', { sessionId }).catch(() => undefined);
           return;
         }

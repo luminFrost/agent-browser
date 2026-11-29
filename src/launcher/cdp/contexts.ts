@@ -229,12 +229,22 @@ export function filterContextEvent(m: CdpMessage, reg: ContextRegistry): CdpMess
       return isExtensionUrl(e.url) || argsTouchHidden(e.args, reg) || stackTouchesHidden(e.stackTrace as StackTrace, reg) ? undefined : m;
     }
     default:
-      // 그 밖의 이벤트(Network·Page frame*·Fetch 등)에 확장 주소가 실리면 주지 않는다(확장 id 노출, 검증 1회차 F3)
-      return mentionsExtension(m.params) ? undefined : m;
+      // 그 밖의 이벤트(Network·Page frame*·Fetch 등)의 주소 칸이 확장 주소면 주지 않는다(확장 id 노출, 검증 1회차 F3).
+      // 글자 전체를 찾지 않는다: 쿼리·대화상자 문구·헤더에 그 글자가 든 웹 이벤트는 그대로 준다(검증 3회차 Major-1)
+      return hasExtensionAddress(m.params) ? undefined : m;
   }
 }
 
-/** 이벤트 매개변수 어딘가에 확장 주소가 있는가 */
-export function mentionsExtension(params: unknown): boolean {
-  return params !== undefined && JSON.stringify(params).includes(EXTENSION_SCHEME);
+/** 주소를 담는 칸 이름(Network request·response·initiator, Page frame, 스택 프레임 등) */
+const ADDRESS_KEYS = new Set(['url', 'documentURL', 'securityOrigin', 'origin', 'frameURL', 'scriptURL']);
+
+/** 이벤트 매개변수의 주소 칸 가운데 확장 주소로 시작하는 것이 있는가 */
+export function hasExtensionAddress(v: unknown, depth = 0): boolean {
+  if (depth > 12 || typeof v !== 'object' || v === null) return false;
+  if (Array.isArray(v)) return v.some((x) => hasExtensionAddress(x, depth + 1));
+  for (const [k, x] of Object.entries(v)) {
+    if (typeof x === 'string') { if (ADDRESS_KEYS.has(k) && isExtensionUrl(x)) return true; }
+    else if (hasExtensionAddress(x, depth + 1)) return true;
+  }
+  return false;
 }
