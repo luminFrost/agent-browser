@@ -152,3 +152,42 @@ describe('확장 숨김: 문맥 id 재사용(다른 사이트로 옮겨 프로�
     expect(pinContext('DOM.resolveNode', { backendNodeId: 1, executionContextId: 1 }, r)).toEqual({ backendNodeId: 1, executionContextId: 1 });
   });
 });
+
+describe('검증 4회차 정상 경로(CR-7·CR-8)', () => {
+  const ev = (method: string, params: Record<string, unknown>) => ({ method, params });
+  it('CR-7: 숨긴 스크립트 id는 Cleared(새 문서·새 프로세스)에서 비운다: 같은 번호의 웹 스크립트 멈춤·콘솔은 그대로 온다', () => {
+    const r = registry();
+    filterContextEvent(ev('Debugger.scriptParsed', { scriptId: '12', url: 'chrome-extension://abc/cs.js', executionContextId: 2 }), r);
+    expect(r.scriptHidden('12')).toBe(true);
+    r.observe(ev('Runtime.executionContextsCleared', {}));
+    expect(r.scriptHidden('12')).toBe(false);
+    const paused = ev('Debugger.paused', { callFrames: [{ location: { scriptId: '12' }, url: 'https://ex.com/a.js' }], reason: 'other' });
+    expect(filterContextEvent(paused, r)).toEqual(paused);
+  });
+
+  it('CR-8: 웹 요청은 initiator 스택에 확장 프레임이 있어도 버리지 않고 그 프레임만 뺀다(가로채기 짝이 맞게)', () => {
+    const r = registry();
+    const out = filterContextEvent(ev('Network.requestWillBeSent', {
+      requestId: 'r1', documentURL: 'https://ex.com/', request: { url: 'https://img.ex.com/a.png' },
+      initiator: { type: 'script', url: 'chrome-extension://abc/cs.js', stack: { callFrames: [{ url: 'chrome-extension://abc/cs.js', scriptId: 's1' }, { url: 'https://ex.com/app.js', scriptId: 's2' }] } },
+    }), r);
+    expect(out).toBeDefined();
+    expect(JSON.stringify(out)).not.toContain('chrome-extension');
+    expect((out!.params as { initiator: { stack: { callFrames: unknown[] } } }).initiator.stack.callFrames).toEqual([{ url: 'https://ex.com/app.js', scriptId: 's2' }]);
+    // 확장 주소 요청 자체는 여전히 주지 않는다
+    expect(filterContextEvent(ev('Network.requestWillBeSent', { requestId: 'r2', request: { url: 'chrome-extension://abc/x.png' } }), r)).toBeUndefined();
+  });
+
+  it('CR-8: 페이지 문맥의 콘솔·예외는 스택에 확장 프레임이 섞여도 버리지 않고 그 프레임만 뺀다', () => {
+    const r = registry();
+    const stack = { callFrames: [{ url: 'chrome-extension://abc/cs.js', scriptId: 's1' }, { url: 'https://ex.com/app.js', scriptId: 's2' }] };
+    const c = filterContextEvent(ev('Runtime.consoleAPICalled', { type: 'error', executionContextId: 1, args: [{ type: 'string', value: 'x' }], stackTrace: stack }), r);
+    expect(c).toBeDefined();
+    expect(JSON.stringify(c)).not.toContain('chrome-extension');
+    const e = filterContextEvent(ev('Runtime.exceptionThrown', { exceptionDetails: { executionContextId: 1, text: 'Uncaught', stackTrace: stack } }), r);
+    expect(e).toBeDefined();
+    expect(JSON.stringify(e)).not.toContain('chrome-extension');
+    // 확장 문맥 자기의 콘솔은 여전히 주지 않는다
+    expect(filterContextEvent(ev('Runtime.consoleAPICalled', { type: 'log', executionContextId: 2, args: [], stackTrace: stack }), r)).toBeUndefined();
+  });
+});

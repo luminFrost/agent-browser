@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { CdpMessage, CdpPipe } from '../cdpPipe';
 import type { Connection } from './connection';
@@ -250,5 +250,38 @@ describe('Router (검증 1회차 F6: 확장 프레임만 있는 멈춤)', () => 
     expect(pipe.calls.some((c) => c.method === 'Debugger.resume')).toBe(false);
     pipe.emitBrowser({ sessionId: 'PS', method: 'Debugger.paused', params: { callFrames: [{ location: { scriptId: 's2' }, url: 'chrome-extension://abc/cs.js' }], reason: 'exception' } });
     expect(pipe.calls.some((c) => c.method === 'Debugger.resume')).toBe(true);
+  });
+});
+
+describe('Router (검증 4회차 CR-1·CR-11)', () => {
+  it('CR-1: 같은 연결이 같은 탭에 attach를 두 번 보낸 사이 확장 주소가 되면 둘 다 주인이 되지 않는다', () => {
+    const pipe = new FakePipe();
+    const router = new Router(pipe as unknown as CdpPipe);
+    const a = fakeConn('A');
+    router.forward(a.conn, { id: 1, method: 'Target.attachToTarget', params: { targetId: 'X', flatten: true } });
+    router.forward(a.conn, { id: 2, method: 'Target.attachToTarget', params: { targetId: 'X', flatten: true } });
+    const [s1, s2] = pipe.raw.filter((m) => m.method === 'Target.attachToTarget');
+    const ext = (sessionId: string): CdpMessage => ({ method: 'Target.attachedToTarget', params: { sessionId, targetInfo: { targetId: 'X', type: 'page', title: '', url: 'chrome-extension://abc/frame.html' }, waitingForDebugger: false } });
+    pipe.emitBrowser(ext('A1'));
+    pipe.emitBrowser({ id: s1.id, result: { sessionId: 'A1' } });
+    pipe.emitBrowser(ext('A2'));
+    pipe.emitBrowser({ id: s2.id, result: { sessionId: 'A2' } });
+    expect(router.ownerOf('A1')).toBeUndefined();
+    expect(router.ownerOf('A2')).toBeUndefined();
+    expect(a.got.filter((m) => m.result)).toEqual([]);
+  });
+
+  it('CR-11: 감시 세션이 콘솔·예외 객체를 받으면 잠시 뒤 console 객체 그룹을 놓는다(렌더러 메모리가 쌓이지 않게)', async () => {
+    vi.useFakeTimers();
+    try {
+      const pipe = new FakePipe();
+      const router = new Router(pipe as unknown as CdpPipe);
+      void (router as unknown as { watchSession(s: string, t: string): Promise<void> }).watchSession('WS', 'P');
+      for (let i = 0; i < 5; i++) pipe.emitBrowser({ sessionId: 'WS', method: 'Runtime.consoleAPICalled', params: { type: 'log', executionContextId: 1, args: [{ type: 'object', objectId: `1.1.${i}` }] } });
+      expect(pipe.calls.filter((c) => c.method === 'Runtime.releaseObjectGroup')).toEqual([]);
+      await vi.advanceTimersByTimeAsync(2000);
+      const released = pipe.calls.filter((c) => c.method === 'Runtime.releaseObjectGroup');
+      expect(released.map((c) => c.params)).toEqual([{ objectGroup: 'console' }]);
+    } finally { vi.useRealTimers(); }
   });
 });

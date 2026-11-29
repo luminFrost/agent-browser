@@ -80,6 +80,7 @@ export class ContextRegistry {
         this.current.clear();
         this.hiddenIds.clear();
         this.agentWorlds.clear();
+        this.hiddenScripts.clear(); // scriptId는 프로세스마다 다시 매겨진다(검증 4회차 CR-7)
         return;
       default:
     }
@@ -185,6 +186,50 @@ const stackTouchesHidden = (st: StackTrace | undefined, reg: ContextRegistry): b
 const argsTouchHidden = (args: unknown, reg: ContextRegistry): boolean =>
   Array.isArray(args) && (args as { objectId?: unknown }[]).some((a) => reg.objectHidden(a?.objectId));
 
+const isHiddenFrame = (f: unknown, reg: ContextRegistry): boolean => {
+  const frame = (f ?? {}) as { url?: unknown; scriptId?: unknown; location?: { scriptId?: unknown } };
+  return isExtensionUrl(frame.url) || reg.scriptHidden(frame.scriptId) || reg.scriptHidden(frame.location?.scriptId);
+};
+
+/**
+ * 이벤트 안의 확장 프레임(스택의 callFrames)과 확장 주소 initiator를 뺀 사본. 바뀐 것이 없으면 같은 값.
+ * 페이지 문맥의 이벤트를 통째로 버리면 도구가 짝 맞춘 이벤트(요청·가로채기, 오류)를 잃는다(검증 4회차 CR-8)
+ */
+function withoutExtensionFrames(v: unknown, reg: ContextRegistry, depth = 0): unknown {
+  if (depth > 12 || typeof v !== 'object' || v === null) return v;
+  if (Array.isArray(v)) {
+    let changed = false;
+    const out = v.map((x) => { const y = withoutExtensionFrames(x, reg, depth + 1); if (y !== x) changed = true; return y; });
+    return changed ? out : v;
+  }
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) {
+    if (k === 'callFrames' && Array.isArray(x)) {
+      const kept = x.filter((f) => !isHiddenFrame(f, reg));
+      if (kept.length !== x.length) changed = true;
+      out[k] = kept.map((f) => withoutExtensionFrames(f, reg, depth + 1));
+      continue;
+    }
+    if (k === 'initiator' && typeof x === 'object' && x !== null && isExtensionUrl((x as { url?: unknown }).url)) {
+      const { url: _ext, ...rest } = x as Record<string, unknown>;
+      changed = true;
+      out[k] = withoutExtensionFrames(rest, reg, depth + 1);
+      continue;
+    }
+    const y = withoutExtensionFrames(x, reg, depth + 1);
+    if (y !== x) changed = true;
+    out[k] = y;
+  }
+  return changed ? out : v;
+}
+
+/** 확장 프레임을 뺀 메시지(바뀐 것이 없으면 그대로) */
+const stripped = (m: CdpMessage, reg: ContextRegistry): CdpMessage => {
+  const params = withoutExtensionFrames(m.params, reg) as Record<string, unknown> | undefined;
+  return params === m.params ? m : { ...m, params };
+};
+
 /**
  * 에이전트 세션에 온 이벤트를 거른다(문맥은 기록하지 않는다. 숨긴 스크립트 id만 더한다).
  * 확장 문맥의 것이면 undefined(주지 않는다), 아니면 그대로(또는 고친) 메시지.
@@ -199,11 +244,12 @@ export function filterContextEvent(m: CdpMessage, reg: ContextRegistry): CdpMess
     case 'Runtime.executionContextDestroyed':
       return reg.isHidden(p.executionContextId) || reg.uniqueHidden(p.executionContextUniqueId) ? undefined : m;
     case 'Runtime.consoleAPICalled':
-      return reg.isHidden(p.executionContextId) || argsTouchHidden(p.args, reg) || stackTouchesHidden(p.stackTrace as StackTrace, reg) ? undefined : m;
+      // 확장 문맥 자기의 콘솔은 주지 않는다. 페이지 문맥의 콘솔은 스택의 확장 프레임만 뺀다(검증 4회차 CR-8)
+      return reg.isHidden(p.executionContextId) || argsTouchHidden(p.args, reg) ? undefined : stripped(m, reg);
     case 'Runtime.exceptionThrown': {
       const d = (p.exceptionDetails ?? {}) as Record<string, unknown>;
       return reg.isHidden(d.executionContextId) || reg.objectHidden((d.exception as { objectId?: unknown } | undefined)?.objectId)
-        || isExtensionUrl(d.url) || stackTouchesHidden(d.stackTrace as StackTrace, reg) ? undefined : m;
+        || isExtensionUrl(d.url) ? undefined : stripped(m, reg);
     }
     case 'Runtime.bindingCalled':
       return reg.isHidden(p.executionContextId) ? undefined : m;
@@ -226,12 +272,14 @@ export function filterContextEvent(m: CdpMessage, reg: ContextRegistry): CdpMess
     }
     case 'Log.entryAdded': {
       const e = (p.entry ?? {}) as Record<string, unknown>;
-      return isExtensionUrl(e.url) || argsTouchHidden(e.args, reg) || stackTouchesHidden(e.stackTrace as StackTrace, reg) ? undefined : m;
+      return isExtensionUrl(e.url) || argsTouchHidden(e.args, reg) ? undefined : stripped(m, reg);
     }
-    default:
-      // 그 밖의 이벤트(Network·Page frame*·Fetch 등)의 주소 칸이 확장 주소면 주지 않는다(확장 id 노출, 검증 1회차 F3).
+    default: {
+      // 그 밖의 이벤트(Network·Page frame*·Fetch 등): 스택의 확장 프레임·확장 initiator는 빼고(CR-8), 그래도 주소 칸이 확장 주소면 주지 않는다(F3).
       // 글자 전체를 찾지 않는다: 쿼리·대화상자 문구·헤더에 그 글자가 든 웹 이벤트는 그대로 준다(검증 3회차 Major-1)
-      return hasExtensionAddress(m.params) ? undefined : m;
+      const out = stripped(m, reg);
+      return hasExtensionAddress(out.params) ? undefined : out;
+    }
   }
 }
 

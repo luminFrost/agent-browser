@@ -4,6 +4,9 @@ import { ContextRegistry, filterContextEvent, isExtensionUrl } from './contexts'
 import { SessionScope, type TabActions } from './scope';
 import { blockedError, type TargetInfo } from './types';
 
+/** 감시 세션의 콘솔 객체를 놓기까지 모으는 시간 */
+const CONSOLE_RELEASE_DELAY_MS = 1_000;
+
 interface Pending {
   conn: Connection;
   /** 클라이언트 요청이면 원래 id. 내부 요청이면 undefined */
@@ -57,6 +60,8 @@ export class Router {
   private readonly withheldAttach = new Set<string>();
   /** 자식 세션 → 부모 세션(빼앗을 때 detachedFromTarget을 부모 세션으로 알린다) */
   private readonly parentSession = new Map<string, string>();
+  /** 감시 세션 → console 객체 그룹을 놓을 타이머(감시 세션은 콘솔 객체를 쓰지 않는다, 검증 4회차 CR-11) */
+  private readonly consoleRelease = new Map<string, NodeJS.Timeout>();
 
   constructor(readonly pipe: CdpPipe) {
     pipe.on('message', (m: CdpMessage) => this.onMessage(m));
@@ -171,6 +176,7 @@ export class Router {
   }
 
   private onWatchEvent(sessionId: string, reg: ContextRegistry, m: CdpMessage): void {
+    if (m.method === 'Runtime.consoleAPICalled' || m.method === 'Runtime.exceptionThrown') this.releaseConsoleSoon(sessionId);
     if (m.method?.startsWith('Runtime.')) return reg.observe(m);
     const child = m.params?.sessionId;
     if (typeof child !== 'string') return;
@@ -190,8 +196,20 @@ export class Router {
     }
   }
 
+  /** V8은 Runtime을 켠 세션마다 콘솔·예외의 객체를 console 그룹에 묶어 둔다: 감시 세션 몫은 모아서 놓는다 */
+  private releaseConsoleSoon(sessionId: string): void {
+    if (this.consoleRelease.has(sessionId)) return;
+    this.consoleRelease.set(sessionId, setTimeout(() => {
+      this.consoleRelease.delete(sessionId);
+      if (!this.watchTargets.has(sessionId)) return;
+      this.pipe.send('Runtime.releaseObjectGroup', { objectGroup: 'console' }, sessionId).catch(() => undefined);
+    }, CONSOLE_RELEASE_DELAY_MS));
+  }
+
   /** 감시 세션과 그 자식 감시 세션의 기록을 지운다 */
   private dropWatch(sessionId: string): void {
+    clearTimeout(this.consoleRelease.get(sessionId));
+    this.consoleRelease.delete(sessionId);
     for (const child of this.watchChildren.get(sessionId) ?? []) this.dropWatch(child);
     this.watchChildren.delete(sessionId);
     this.internalSessions.delete(sessionId);
@@ -329,8 +347,7 @@ export class Router {
     // attach 응답: 이벤트가 먼저 와서 주인이 정해지지 않았다면 여기서 정한다
     const attached = m.result?.sessionId;
     if (typeof attached === 'string' && this.withheldAttach.delete(attached)) {
-      // 붙는 사이에 확장 주소가 돼 런처가 뗐다: 성공으로 주지 않는다
-      if (p.attachTarget) this.takeAttach(p.attachTarget, p.conn);
+      // 붙는 사이에 확장 주소가 돼 런처가 뗐다: 성공으로 주지 않는다. 대기 항목은 이벤트 때 이미 꺼냈다(두 번 꺼내면 다음 attach가 막기를 건너뛴다, 검증 4회차 CR-1)
       const error = blockedError('확장 프로그램 페이지인 탭에는 붙을 수 없다');
       if (p.internal) return p.internal.reject(new Error(error.message));
       if (!p.conn.closed) p.conn.sendToClient({ id: p.clientId, error, ...(m.sessionId ? { sessionId: m.sessionId } : {}) });
