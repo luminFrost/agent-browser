@@ -134,7 +134,7 @@ test('H4: 세션 중에는 확장이 내려져 있어, 원본 CDP로 옮겨도 �
   c.close();
 });
 
-test('H7: 확장이 켜진 채 chrome-devtools-mcp로 이동 중 wait_for·take_snapshot이 재시도 끝에 성공한다(검증 2회차 D의 결과)', async () => {
+test('H7: 확장을 등록한 앱에서(세션 중에는 내려 둠) chrome-devtools-mcp로 이동 중 wait_for·take_snapshot이 성공한다(검증 2회차 D의 결과)', async () => {
   const s = await createSession(app);
   const mcp = await McpClient.start(s.browserUrl);
   try {
@@ -161,7 +161,7 @@ test('H4-막힌 이동: 페이지가 chrome-extension://로 가려다 막혀도 
   c.close();
 });
 
-test('H5-worker: 페이지의 worker 대상도 런처가 보고, 에이전트는 그 문맥을 contextId로도 쓴다', async () => {
+test('H5-worker: 페이지의 worker 대상 문맥을 에이전트가 contextId로도 쓴다', async () => {
   const s = await createSession(app);
   const { c, sid } = await attachAgent(s);
   await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sid);

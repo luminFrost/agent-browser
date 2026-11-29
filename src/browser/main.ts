@@ -414,9 +414,9 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       // 확장 내리기(spec-ext-unload U1·U5·U6): 세션의 첫 탭을 만들기 전에 켜진 확장을 내린다(이미 내려 있으면 0).
       // 내리지 못하면 세션을 만들지 않는다: 확장 실행 문맥이 에이전트 탭에 생기면 막을 장치가 없다
       creatingSessions.add(m.sessionId);
+      let down: number;
       try {
-        const down = (await extensions?.suspend()) ?? 0;
-        if (down > 0) human.toast(`에이전트 세션이 붙어 있는 동안 확장 프로그램 ${down}개를 내려 둡니다. 세션이 모두 끝나면 다시 켭니다.`);
+        down = (await extensions?.suspend()) ?? 0;
       } catch (e) {
         creatingSessions.delete(m.sessionId);
         cancelledSessions.delete(m.sessionId);
@@ -432,22 +432,28 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
         resumeExtensionsIfIdle();
         return { type: 'error', message: cancelled ? '세션을 만드는 중에 런처가 거뒀다' : '사람 창이 없다' };
       }
+      // 알림은 세션을 실제로 만들 때만(거둔 세션·창 없음에는 띄우지 않는다, 후속 C5)
+      if (down > 0) human.toast(`에이전트 세션이 붙어 있는 동안 확장 프로그램 ${down}개를 내려 둡니다. 세션이 모두 끝나면 다시 켭니다.`);
       if (m.label !== undefined) labels.set(m.sessionId, m.label);
       const host = human;
+      let agent: AgentSession;
+      try {
+        // 시험용(후속 C1): 탭 묶음 만들기가 예외를 내는 경우. 사람이 쓰는 앱에는 이 변수가 없다
+        if (process.env.AGENT_BROWSER_TEST_SESSION_THROW === '1') throw new Error('시험: 세션 만들기 실패');
       // 세션마다 창을 띄우지 않고 사람 창 안에 탭 묶음을 둔다(spec-embedded-sessions, ADR-0009)
-      const agent = createAgentSession(m.sessionId, host.win, CONTENT_AREA, {
+      agent = createAgentSession(m.sessionId, host.win, CONTENT_AREA, {
         stateChanged: (sessionId) => { refreshPanel(); host.sessionChanged(sessionId); },
         tabClosing: (contentsId) => approvals.cancelContents(contentsId),
         tabAdded: (sessionId, targetId) => send({ type: 'tabAdded', sessionId, targetId }),
         tabRemoved: (sessionId, targetId) => send({ type: 'tabRemoved', sessionId, targetId }),
-        closed: (sessionId) => {
+        closed: (sessionId, gone) => {
           agents.delete(sessionId);
           agentInput.clear(sessionId);
           labels.delete(sessionId);
           host.removeSession(sessionId);
           send({ type: 'sessionClosed', sessionId }); // 사람이 패널에서 멈춘 경우도 런처가 세션을 끝낸다(R9)
           refreshPanel();
-          resumeExtensionsIfIdle();
+          void gone.then(resumeExtensionsIfIdle); // 세션 탭이 다 없어진 뒤 다시 읽는다(후속 C6)
         },
         layoutChanged: () => host.restack(),
         tabFocused: (view) => host.tabFocused(view),
@@ -455,6 +461,13 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
         humanKeyBlocked: () => host.focusUi(),
         humanRightClick: (sessionId, contents, x, y) => host.sessionRightClick(sessionId, contents, x, y),
       });
+      } catch (e) {
+        // 만드는 중 기록이 남으면 확장이 앱을 다시 켤 때까지 내려진 채다(후속 C1)
+        creatingSessions.delete(m.sessionId);
+        labels.delete(m.sessionId);
+        resumeExtensionsIfIdle();
+        return { type: 'error', message: `세션을 만들지 못했다: ${e instanceof Error ? e.message : String(e)}` };
+      }
       agents.set(m.sessionId, agent);
       creatingSessions.delete(m.sessionId);
       host.addSession(m.sessionId, agent.tabs);

@@ -96,13 +96,16 @@ export class ExtensionManager {
       }
       const left = this.loader.getAllExtensions().length;
       if (error !== undefined || left > 0) {
-        // 반쯤 내린 채 남기지 않는다: 이번에 내린 것 가운데 목록에서 켜져 있던 것은 다시 읽는다
-        for (const row of this.list) if (row.state === 'loaded' && row.id && removed.includes(row.id)) await this.load(row);
+        // 반쯤 내린 채 남기지 않는다: 목록에서 켜져 있던 것 가운데 지금 Electron에 없는 것은 모두 다시 읽는다
+        // (removeExtension이 실제로 뺀 뒤 예외를 내도 removed에 들지 않으므로, 실제 상태와 비교한다 — 후속 C3)
+        const now = new Set(this.loader.getAllExtensions().map((x) => x.id));
+        for (const row of this.list) if (row.state === 'loaded' && row.id && !now.has(row.id)) await this.load(row);
         this.changed(false);
         throw error instanceof Error ? error : new Error(`확장 프로그램 ${left}개를 내리지 못했다`);
       }
       this.suspended = true;
-      for (const row of this.list) if (row.enabled && row.state !== 'error') row.state = 'suspended';
+      // 켜진 것은 오류였던 것도 내려 둠으로 둔다: 다시 읽을 때 다시 시도한다(후속 C2)
+      for (const row of this.list) if (row.enabled) row.state = 'suspended';
       this.changed(false);
       return present.length;
     });
@@ -113,8 +116,17 @@ export class ExtensionManager {
     return this.run(async () => {
       if (!this.suspended) return;
       this.suspended = false;
-      for (const row of this.list) if (row.enabled) await this.load(row);
-      this.changed(false);
+      for (const row of this.list) {
+        if (!row.enabled) continue;
+        await this.load(row);
+        // 다시 읽기 실패는 일시적일 수 있다(폴더가 잠깐 없음): 켜기는 그대로 두고 오류만 보인다. 다음에 다시 시도한다(후속 C2)
+        if (row.state === 'error') row.enabled = true;
+      }
+      // 내려 둔 동안 같은 확장을 다른 폴더로 더했으면 id를 이제 안다: 먼저 있던 줄만 남긴다(후속 C4, E3 "같은 확장 id는 하나만")
+      const seen = new Set<string>();
+      const before = this.list.length;
+      this.list = this.list.filter((r) => { if (!r.id) return true; if (seen.has(r.id)) return false; seen.add(r.id); return true; });
+      this.changed(this.list.length !== before);
     });
   }
 

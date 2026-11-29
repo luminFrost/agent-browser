@@ -179,7 +179,7 @@ describe('Router (spec-ext-hiding H4·H5·F3: 확장 주소 대상과 자식 감
     expect(a.got.filter((m) => m.method === 'Target.detachedFromTarget')).toEqual([{ sessionId: 'PS', method: 'Target.detachedFromTarget', params: { sessionId: 'WS', targetId: 'W' } }]);
   });
 
-  it('확장 주소가 아닌 웹 이벤트는 그 글자가 쿼리·문구에 들어 있어도 준다(검증 3회차 Major-1)', () => {
+  it('세션 이벤트는 거르지 않고 그대로 준다: 쿼리·문구·헤더에 chrome-extension:// 글자가 있어도(지운 F3 거르기의 되돌림 방지, 검증 3회차 Major-1)', () => {
     const { pipe, a } = ownedPage();
     const before = a.got.length;
     pipe.emitBrowser({ sessionId: 'PS', method: 'Page.frameNavigated', params: { frame: { id: 'P', url: 'https://ex.com/?next=chrome-extension://abc/' }, type: 'Navigation' } });

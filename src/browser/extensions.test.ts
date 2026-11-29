@@ -284,3 +284,56 @@ describe('ExtensionManager 내리기는 Electron에 실제로 읽힌 확장 기�
     expect(m.rows()[0].state).toBe('loaded');
   });
 });
+
+describe('확장 내리기 후속(spec-ext-unload-followups C2·C3·C4)', () => {
+  it('C2: 다시 읽기에 실패해도 켜기는 그대로이고(파일도), 다음 세션이 끝날 때 다시 시도해 켜진다', async () => {
+    const root = profile();
+    const dir = extDir(root, 'c2');
+    const prof = profile();
+    const loader = fakeLoader();
+    const m = new ExtensionManager(loader, prof, () => undefined);
+    await m.add(dir);
+    await m.suspend();
+    const real = loader.loadExtension;
+    loader.loadExtension = vi.fn(async () => { throw new Error('폴더를 잠깐 못 읽음'); });
+    await m.resume();
+    expect(m.rows()[0]).toEqual(expect.objectContaining({ enabled: true, state: 'error', error: '폴더를 잠깐 못 읽음' }));
+    await m.add(extDir(root, 'other')); // 다른 조작으로 목록이 저장돼도
+    expect(JSON.parse(readFileSync(join(prof, EXTENSIONS_FILE_NAME), 'utf8')).extensions[0]).toEqual({ path: dir, enabled: true });
+    loader.loadExtension = real;
+    await m.suspend();
+    await m.resume();
+    expect(m.rows()[0]).toEqual(expect.objectContaining({ enabled: true, state: 'loaded' }));
+  });
+
+  it('C3: removeExtension이 실제로 뺀 뒤 예외를 내도, 거부한 뒤 목록에서 켜져 있던 것은 모두 다시 읽혀 카드와 실제가 같다', async () => {
+    const root = profile();
+    const loader = fakeLoader();
+    const m = new ExtensionManager(loader, profile(), () => undefined);
+    await m.add(extDir(root, 'a3'));
+    await m.add(extDir(root, 'b3'));
+    const real = loader.removeExtension;
+    loader.removeExtension = vi.fn((id: string) => { real(id); throw new Error('뺐지만 예외'); });
+    await expect(m.suspend()).rejects.toThrow('뺐지만 예외');
+    expect(m.rows().map((r) => r.state)).toEqual(['loaded', 'loaded']);
+    expect([...loader.loaded.keys()].sort()).toEqual(['id-a3', 'id-b3']);
+  });
+
+  it('C4: 내려 둔 동안 같은 확장을 다른 폴더로 더하면, 다시 읽을 때 먼저 있던 줄만 남고 새 줄은 목록·파일에서 빠진다', async () => {
+    const root = profile();
+    const a = extDir(root, 'same4');
+    const b = join(root, 'copy4');
+    mkdirSync(b);
+    writeFileSync(join(b, 'manifest.json'), readFileSync(join(a, 'manifest.json')));
+    const prof = profile();
+    const loader = fakeLoader();
+    const m = new ExtensionManager(loader, prof, () => undefined);
+    await m.add(a);
+    await m.suspend();
+    await m.add(b);
+    expect(m.rows()).toHaveLength(2); // 내려 둔 동안은 id를 몰라 일단 둘
+    await m.resume();
+    expect(m.rows()).toEqual([expect.objectContaining({ path: a, state: 'loaded', id: 'id-same4' })]);
+    expect(JSON.parse(readFileSync(join(prof, EXTENSIONS_FILE_NAME), 'utf8')).extensions).toEqual([{ path: a, enabled: true }]);
+  });
+});

@@ -1,6 +1,7 @@
 // 작업 20261129-ext-unload(정본 docs/spec-ext-unload.md): 에이전트 세션이 붙어 있는 동안 확장을 내린다.
 // 확장은 같은 세션의 모든 탭에서 도므로(RK-15), 에이전트 탭에 확장 실행 문맥이 아예 생기지 않게 해서 RK-19를 구조로 없앤다
-import { readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { CdpClient, createSession, evaluate, humanUi, launch, targets, tempDir, waitFor, type SessionInfo } from './helpers';
@@ -17,6 +18,7 @@ test.afterAll(async () => { await server.close(); });
 test.afterEach(async () => {
   delete process.env.AGENT_BROWSER_EXTENSION_LOAD_DELAY_MS;
   delete process.env.AGENT_BROWSER_EXTENSION_REMOVE_FAIL;
+  delete process.env.AGENT_BROWSER_TEST_SESSION_THROW;
   await app?.stop();
   app = undefined;
 });
@@ -107,6 +109,10 @@ test('U2·U3: 내릴 때 알림은 한 번, 카드는 "내려 둠". 세션이 �
   expect((await rows(a)).map((r) => r.state)).toEqual(['suspended']);
   await a.stopSession(s2.id);
   await waitFor(async () => (await rows(a))[0]?.state === 'loaded', '마지막 세션 뒤 다시 읽음');
+  // 다시 읽은 뒤 카드 글자는 "켜짐"(후속 T2)
+  await a.request({ type: 'clickMenu', id: 'manage-extensions' }, 'done');
+  await waitFor(async () => String(await ui(a, `document.querySelector('#screen .ext-card .state')?.textContent`)) === '켜짐', '카드 "켜짐"');
+  await ui(a, `window.humanApi.command({ cmd: 'screen', name: null })`);
   expect(await humanMark(a, '/b')).toBe('cs');
 
   const s3 = await createSession(a); // 또 만들면 또 내린다
@@ -152,6 +158,7 @@ test('U6: 확장을 내리지 못하면 세션을 만들지 않고 오류로 답
 test('U2-취소: 내리기를 기다리는 사이 런처가 그 세션을 거두면(closeSession) 브라우저도 세션을 만들지 않고, 확장은 다시 켜진다(검증 1회차 유령 세션)', async () => {
   process.env.AGENT_BROWSER_EXTENSION_LOAD_DELAY_MS = '5000'; // 켤 때 읽기가 끝나야 내리기가 돈다
   const { a } = await launchWithExtension(false);
+  await recordToasts(a);
   const pagesBefore = (await targets(a)).filter((t) => t.type === 'page').length;
   type Req = (m: object, expect: string) => Promise<unknown>;
   const request = a.request.bind(a) as unknown as Req;
@@ -162,4 +169,54 @@ test('U2-취소: 내리기를 기다리는 사이 런처가 그 세션을 거두
   expect(await creating).not.toBe('created');
   await waitFor(async () => (await rows(a))[0]?.state === 'loaded', '확장이 다시 켜짐(남은 세션 없음)', 20_000);
   expect((await targets(a)).filter((t) => t.type === 'page').length).toBe(pagesBefore);
+  // 만들지 않은 세션에는 "내려 둡니다" 알림이 뜨지 않는다(후속 C5)
+  expect((await toasts(a)).filter((x) => x.includes('내려 둡니다'))).toEqual([]);
+});
+
+test('C1: 내리기 뒤 세션을 만들다 예외가 나면 오류로 답하고, 만드는 중 기록이 남지 않아 확장이 다시 켜진다(후속 m1)', async () => {
+  process.env.AGENT_BROWSER_TEST_SESSION_THROW = '1';
+  const { a } = await launchWithExtension();
+  await expect(createSession(a)).rejects.toThrow(/세션 생성 실패/);
+  await waitFor(async () => (await rows(a))[0]?.state === 'loaded', '확장이 다시 켜짐', 10_000);
+  expect(await humanMark(a, '/a')).toBe('cs');
+});
+
+test('C6: 마지막 세션이 끝나면 그 세션 탭이 없어진 뒤에 다시 읽는다(후속 m6)', async () => {
+  const { a } = await launchWithExtension();
+  const s = await createSession(a);
+  const { targetId } = await agentOn(a, s);
+  const samples: { loaded: boolean; tab: boolean }[] = [];
+  const stopping = a.stopSession(s.id);
+  for (let i = 0; i < 60; i++) {
+    const [r, ts] = await Promise.all([rows(a), targets(a)]);
+    samples.push({ loaded: r[0]?.state === 'loaded', tab: ts.some((x) => x.targetId === targetId) });
+    if (samples.at(-1)!.loaded) break;
+    await sleep(20);
+  }
+  await stopping;
+  test.info().annotations.push({ type: 'samples', description: JSON.stringify(samples) });
+  expect(samples.some((x) => x.loaded), '다시 읽음').toBe(true);
+  expect(samples.filter((x) => x.loaded && x.tab), '다시 읽었을 때 세션 탭이 남아 있지 않다').toEqual([]);
+});
+
+test('T2: 내리기에 실패하면 런처 기록(묶은 앱의 launcher.log로 가는 출력)에 남는다(후속 m9, U6)', async () => {
+  const profile = join(tempDir(), 'profile');
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(profile, { recursive: true });
+  writeFileSync(join(profile, 'extensions.json'), JSON.stringify({ extensions: [{ path: EXT, enabled: true }] }));
+  const proc = spawn(process.execPath, ['dist/launcher/cli.js', '--profile', profile, '--hidden'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, AGENT_BROWSER_EXTENSION_REMOVE_FAIL: '1' } });
+  let err = '';
+  proc.stderr!.on('data', (d) => { err += String(d); });
+  proc.stdout!.on('data', (d) => { err += String(d); });
+  try {
+    const controlFile = join(profile, 'control.json');
+    await waitFor(async () => existsSync(controlFile), '제어 파일', 30_000);
+    const { port, token } = JSON.parse(readFileSync(controlFile, 'utf8')) as { port: number; token: string };
+    const res = await fetch(`http://127.0.0.1:${port}/sessions`, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+    expect(res.status).not.toBe(201);
+    await waitFor(async () => err.includes('[extensions] 확장을 내리지 못해 에이전트 세션을 만들지 않았다'), '기록에 남음', 10_000);
+  } finally {
+    proc.kill('SIGINT');
+    await new Promise((r) => proc.once('exit', r));
+  }
 });
