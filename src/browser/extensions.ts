@@ -228,8 +228,9 @@ export class ExtensionManager {
    * 켜기는 그대로 두고 오류만 보인다. 다음에 다시 시도한다(후속 C2·C3). 켤 때 읽기·더하기의 실패는 그대로 꺼짐이다(E3)
    */
   private async loadKeepingEnabled(row: ExtensionRow): Promise<void> {
+    const was = row.enabled; // 사람이 끈 확장은 꺼짐 그대로(다시 읽기 실패로 켜짐이 저장되지 않게, 후속 검증 2회차)
     await this.load(row);
-    if (row.state === 'error') row.enabled = true;
+    if (row.state === 'error') row.enabled = was;
   }
 
   /** 내려 둔 동안: 읽지 않고 켜진 것으로만 둔다. 이름·버전은 manifest에서 읽어 카드에 보인다 */

@@ -400,3 +400,19 @@ describe('확장 내리기 후속 검증 1회차(C2 다시 읽기·C3 되돌리�
     expect(m.rows()[0].state).toBe('suspended');
   });
 });
+
+describe('확장 내리기 후속 검증 2회차', () => {
+  it('C2: 사람이 끈 확장에서 "다시 읽기"가 실패해도 꺼짐 그대로다(켜진 것만 켜기를 유지한다)', async () => {
+    const root = profile();
+    const dir = extDir(root, 'off2');
+    const prof = profile();
+    const loader = fakeLoader();
+    const m = new ExtensionManager(loader, prof, () => undefined);
+    await m.add(dir);
+    await m.setEnabled(dir, false);
+    loader.loadExtension = vi.fn(async () => { throw new Error('잠깐 못 읽음'); });
+    await m.reload(dir);
+    expect(m.rows()[0].enabled).toBe(false);
+    expect(JSON.parse(readFileSync(join(prof, EXTENSIONS_FILE_NAME), 'utf8')).extensions).toEqual([{ path: dir, enabled: false }]);
+  });
+});

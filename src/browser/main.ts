@@ -474,11 +474,11 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       }
       agents.set(m.sessionId, agent);
       creatingSessions.delete(m.sessionId);
-      // 알림은 세션을 실제로 만든 뒤에만(거둔 세션·창 없음·만들기 실패에는 띄우지 않는다, 후속 C5)
-      if (down > 0) host.toast(`에이전트 세션이 붙어 있는 동안 확장 프로그램 ${down}개를 내려 둡니다. 세션이 모두 끝나면 다시 켭니다.`);
       host.addSession(m.sessionId, agent.tabs);
       refreshPanel();
       const targetId = await agent.ready; // 첫 탭의 tabAdded가 sessionCreated보다 먼저 가게 한다
+      // 알림은 세션을 실제로 만든 뒤에만(거둔 세션·창 없음·만들기 실패·첫 탭 실패에는 띄우지 않는다, 후속 C5)
+      if (down > 0) host.toast(`에이전트 세션이 붙어 있는 동안 확장 프로그램 ${down}개를 내려 둡니다. 세션이 모두 끝나면 다시 켭니다.`);
       return { type: 'sessionCreated', sessionId: m.sessionId, targetId };
     }
     case 'newTab': {
