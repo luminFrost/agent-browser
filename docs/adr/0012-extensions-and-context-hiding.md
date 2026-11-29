@@ -12,7 +12,7 @@
 ## 결정
 1. **읽기(D-1·D-12):** 사람이 메뉴 "창 > 확장 프로그램…"의 화면(SCR-18)에서 고른 압축 푼 폴더만 `persist:shared`에 `loadExtension(경로, { allowFileAccess: false })`로 읽는다. 목록은 프로필 폴더 `extensions.json`. 사람 탭을 만들기 전에 켜진 항목을 읽는다. 웹 스토어·`.crx`·도구 막대 버튼·팝업은 없다. 에이전트 CDP로는 등록할 수 없다(`Extensions.*`는 허용 목록 밖).
 2. **화면 방식(D-12):** 확장 화면은 새 창이나 새 view가 아니라 사람 창 UI가 내용 자리에 그린다. 그동안 내 탭 view를 숨긴다(tab view는 UI 위에 쌓이므로). 세션을 보는 중이면 내 탭으로 돌아와 연다.
-3. **확장 문맥 숨김(D-9, F-CP-10):** 런처가 막는다.
+3. ~~**확장 문맥 숨김(D-9, F-CP-10):** 런처가 막는다.~~ **(지움 2026-11-29, 아래는 기록 — 지금은 위 "바꿈": 에이전트 세션 동안 확장을 내린다)**
    - 런처가 세션 탭(page)마다 따로 CDP 세션을 붙여 `Runtime.enable`로 모든 실행 문맥을 기록한다(에이전트가 page에 붙기 전에). 출처가 `chrome-extension://`이면 숨길 문맥이다. 에이전트 세션에 온 문맥 생성도 기록한다.
    - 에이전트에게 주지 않는 이벤트: 숨길 문맥의 `Runtime.executionContextCreated/Destroyed`·`consoleAPICalled`·`exceptionThrown`·`bindingCalled`·`inspectRequested`, 확장 스크립트의 `Debugger.scriptParsed/scriptFailedToParse`, 확장 주소·확장 객체를 담은 `Log.entryAdded`. `Debugger.paused`는 확장 프레임을 뺀다(남는 프레임이 없으면 주지 않는다).
    - 거부하는 명령: `contextId`·`executionContextId`·`uniqueContextId`·`objectId`·`promiseObjectId`·`arguments[].objectId`가 **보인 문맥이 아닌 것**(숨긴 문맥, 런처가 모르는 문맥, 형식이 다른 객체 id)을 가리키면, 그리고 `Runtime.addBinding`의 `executionContextName`이 숨긴 문맥 이름이면 `-32000 "agent-browser: 확장 프로그램의 실행 문맥은 쓸 수 없다"`. `--log-blocked`에 남는다. `Page.createIsolatedWorld`로 에이전트가 만든 문맥은 쓸 수 있다.
