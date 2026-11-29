@@ -6,7 +6,7 @@ interface HumanApprovalView { id: string; sessionId: string; host: string; kind:
 /** 북마크(카드 20261125-bookmarks): 링크는 url, 폴더는 children */
 interface HumanBookmark { id: string; title: string; url?: string; icon?: string; children?: HumanBookmark[] }
 /** 확장 화면 카드(카드 20261128-ext-hiding) */
-interface HumanExtensionView { path: string; enabled: boolean; state: 'loaded' | 'disabled' | 'error'; id?: string; name?: string; version?: string; error?: string }
+interface HumanExtensionView { path: string; enabled: boolean; state: 'loaded' | 'disabled' | 'error' | 'suspended'; id?: string; name?: string; version?: string; error?: string }
 interface HumanSessionView { sessionId: string; label?: string; tabs: HumanTabView[]; activeId: number | null }
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 전역 Window 확장(preload가 연 humanApi)이라 선언만 있다
 interface Window {
@@ -78,7 +78,7 @@ interface Window {
   });
   const extList = byId<HTMLDivElement>('ext-list');
   const extEmpty = screenEl.querySelector<HTMLElement>('.ext-empty');
-  const STATE_LABELS = { loaded: '켜짐', disabled: '꺼짐', error: '오류' } as const;
+  const STATE_LABELS = { loaded: '켜짐', disabled: '꺼짐', error: '오류', suspended: '에이전트 세션 중 내려 둠' } as const;
   byId<HTMLButtonElement>('ext-add').addEventListener('click', () => api.command({ cmd: 'extensionAdd' }));
   api.onExtensions((rows) => {
     if (extEmpty) extEmpty.hidden = rows.length > 0;

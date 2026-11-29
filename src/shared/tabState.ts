@@ -75,7 +75,7 @@ export type ScreenName = 'extensions';
 export interface ExtensionView {
   path: string;
   enabled: boolean;
-  state: 'loaded' | 'disabled' | 'error';
+  state: 'loaded' | 'disabled' | 'error' | 'suspended'; // suspended: 에이전트 세션 중 내려 둠(spec-ext-unload)
   id?: string;
   name?: string;
   version?: string;

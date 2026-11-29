@@ -74,6 +74,13 @@ E1~E3·H1·H3는 aa5d72e·342d112·4913b9d에서 끝남(검증 2회 PASS). 아�
 | X6 | 화면·시작 후속: Esc·✕ 닫기 E2E(F1), 행 상태·조작 줄 세우기(F2), 따라 보기 중 화면 유지(F4), 런처 ready가 확장 읽기를 기다리지 않음(F5), 화면 문구(F7) | `src/browser/extensions.ts`(+test), `main.ts`, `humanWindow.ts`, `renderer/human/**`, `tests/e2e/extensions.spec.ts` | F1·F2·F4·F5·F7 | 단위 + E2E | [x] (F1은 시험만 더함: 이 Mac에서 UI가 이미 포커스를 받는다) |
 | X7 | 기록: ADR-0012 승인(새 방식), 설계 문서 사본(SD·FS 16장 4절·API 5·6장), README, spec.md 범위 줄, progress | `docs/adr/0012-*.md`, `.aif/tasks/20261128-ext-hiding/ab-docs/*`, `README.md`, `docs/spec.md` | R1′ | 파일 대조, `npm run lint`, `npm test` | [x] |
 
+## 20261129-ext-unload (정본 `docs/spec-ext-unload.md`, M)
+| # | 작업 | 바꿀 파일 | 인수 사례 | 확인 명령 | 완료 |
+|---|---|---|---|---|---|
+| D1 | 세션 동안 확장 내리기(실패 시험 먼저): ExtensionManager suspend·resume, 세션 만들기 전 내리기·실패면 거부, 마지막 세션 뒤 다시 읽기, 알림·카드 | `src/browser/extensions.ts`(+test), `main.ts`, `shared/tabState.ts`, `renderer/human/human.ts`, `tests/e2e/extensionUnload.spec.ts` | U1~U6 | 단위 + `extensionUnload.spec` | [x] |
+| D2 | CDP 숨김 거르기 지우기(감시 세션·문맥 기록·이벤트 거르기), 승인된 시험 지우기·고치기. 확장 주소 대상 막기는 남김 | `src/launcher/cdp/contexts.ts`(삭제), `router.ts`, `connection.ts`, 시험 | U7·U8 | `npm test` | [ ] |
+| D3 | 기록: ADR-0012 결정 3·4, README, spec.md, 설계 문서 사본 | 문서 | U10 | 대조 | [ ] |
+
 ## 가벼운 경로 작업 (정본은 카드 `.aif/tasks/<ID>/card.md`, 기록은 `docs/aif/tasks/`)
 | 작업 | 내용 | PR | 상태 |
 |---|---|---|---|

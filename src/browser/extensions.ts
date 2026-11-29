@@ -63,6 +63,11 @@ export class ExtensionManager {
   private list: ExtensionRow[] = [];
   /** 조작을 하나씩 차례로 한다(이어 누른 켜기·끄기·다시 읽기·지우기가 엇갈리지 않게, 검증 1회차 F2) */
   private queue: Promise<unknown> = Promise.resolve();
+  /**
+   * 에이전트 세션이 붙어 있어 확장을 내려 둔 동안(spec-ext-unload). 이때는 읽지 않고 목록·파일에만 반영하며,
+   * 켜진 항목의 상태는 'suspended'다. resume이 켜진 것만 다시 읽는다
+   */
+  private suspended = false;
 
   constructor(
     private readonly loader: ExtensionLoader,
@@ -71,6 +76,40 @@ export class ExtensionManager {
   ) {}
 
   rows(): ExtensionRow[] { return this.list.map((r) => ({ ...r })); }
+
+  /**
+   * 에이전트 세션이 생기기 전에 부른다: 읽혀 있는 확장을 모두 내린다(그 전에 진행 중인 읽기는 줄을 서서 끝난 뒤).
+   * 내린 수를 돌려준다(이미 내렸으면 0). 하나라도 내리지 못하면 그 오류로 거부하고 내려 둔 상태로 바꾸지 않는다
+   * (부른 쪽이 세션을 만들지 않는다, U6). 그때 이미 내린 것도 다시 읽는다
+   */
+  suspend(): Promise<number> {
+    return this.run(async () => {
+      if (this.suspended) return 0;
+      const loaded = this.list.filter((r) => r.state === 'loaded' && r.id);
+      const done: ExtensionRow[] = [];
+      try {
+        for (const row of loaded) { this.loader.removeExtension(row.id as string); done.push(row); }
+      } catch (e) {
+        for (const row of done) await this.load(row); // 반쯤 내린 채 남기지 않는다
+        this.changed(false);
+        throw e;
+      }
+      this.suspended = true;
+      for (const row of this.list) if (row.enabled && row.state !== 'error') row.state = 'suspended';
+      this.changed(false);
+      return loaded.length;
+    });
+  }
+
+  /** 마지막 에이전트 세션이 끝난 뒤: 켜진 확장을 다시 읽는다 */
+  resume(): Promise<void> {
+    return this.run(async () => {
+      if (!this.suspended) return;
+      this.suspended = false;
+      for (const row of this.list) if (row.enabled) await this.load(row);
+      this.changed(false);
+    });
+  }
 
   /**
    * 앱을 켤 때: 저장된 목록에서 켜진 항목을 차례로 읽는다(사람 탭을 만들기 전에 부른다).
@@ -152,12 +191,25 @@ export class ExtensionManager {
     row.error = undefined;
     if (!existsSync(row.path)) return this.fail(row, '폴더가 없습니다');
     if (!existsSync(join(row.path, MANIFEST))) return this.fail(row, `${MANIFEST}이 없습니다`);
+    if (this.suspended) return this.hold(row);
     try {
       const ext = await this.loader.loadExtension(row.path, { allowFileAccess: false });
       Object.assign(row, { id: ext.id, name: ext.name, version: ext.version, enabled: true, state: 'loaded' as const });
     } catch (e) {
       this.fail(row, errorText(e));
     }
+  }
+
+  /** 내려 둔 동안: 읽지 않고 켜진 것으로만 둔다. 이름·버전은 manifest에서 읽어 카드에 보인다 */
+  private hold(row: ExtensionRow): void {
+    let name: string | undefined;
+    let version: string | undefined;
+    try {
+      const m = JSON.parse(readFileSync(join(row.path, MANIFEST), 'utf8')) as { name?: unknown; version?: unknown };
+      if (typeof m.name === 'string') name = m.name;
+      if (typeof m.version === 'string') version = m.version;
+    } catch { /* manifest를 못 읽으면 이름 없이 둔다 */ }
+    Object.assign(row, { enabled: true, state: 'suspended' as const, ...(row.name ? {} : name ? { name } : {}), ...(row.version ? {} : version ? { version } : {}) });
   }
 
   private fail(row: ExtensionRow, error: string): void {

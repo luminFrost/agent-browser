@@ -184,3 +184,73 @@ describe('ExtensionManager 후속(검증 1회차 F2·F5)', () => {
     expect(seen.at(-1)).toBe('loaded');
   });
 });
+
+describe('ExtensionManager 내리기(spec-ext-unload U2·U4·U5·U6)', () => {
+  const setup = async () => {
+    const root = profile();
+    const dir = extDir(root, 'u');
+    const prof = profile();
+    const loader = fakeLoader();
+    const m = new ExtensionManager(loader, prof, () => undefined);
+    await m.add(dir);
+    return { dir, prof, loader, m, root };
+  };
+
+  it('suspend는 켜진 확장을 모두 내리고 내린 수를 돌려준다. 이미 내렸으면 0. resume은 켜진 것만 다시 읽는다', async () => {
+    const { dir, loader, m } = await setup();
+    expect(await m.suspend()).toBe(1);
+    expect(loader.loaded.size).toBe(0);
+    expect(m.rows()).toEqual([expect.objectContaining({ path: dir, enabled: true, state: 'suspended' })]);
+    expect(await m.suspend()).toBe(0);
+    await m.resume();
+    expect(loader.loaded.has('id-u')).toBe(true);
+    expect(m.rows()[0].state).toBe('loaded');
+  });
+
+  it('U4: 내린 동안 켜기·다시 읽기·더하기는 읽지 않고 목록·파일에만 반영한다. 끄기·지우기는 그대로', async () => {
+    const { dir, prof, loader, m, root } = await setup();
+    await m.suspend();
+    const calls = (loader.loadExtension as ReturnType<typeof vi.fn>).mock.calls.length;
+    await m.setEnabled(dir, false);
+    expect(m.rows()[0]).toEqual(expect.objectContaining({ enabled: false, state: 'disabled' }));
+    await m.setEnabled(dir, true);
+    await m.reload(dir);
+    const other = extDir(root, 'v');
+    const added = await m.add(other);
+    expect(added).toEqual(expect.objectContaining({ path: other, enabled: true, state: 'suspended', name: 'v', version: '1.0' }));
+    expect((loader.loadExtension as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls);
+    expect(m.rows().map((r) => [r.path, r.enabled, r.state])).toEqual([[dir, true, 'suspended'], [other, true, 'suspended']]);
+    expect(JSON.parse(readFileSync(join(prof, EXTENSIONS_FILE_NAME), 'utf8')).extensions).toEqual([{ path: dir, enabled: true }, { path: other, enabled: true }]);
+    await m.remove(other);
+    await m.resume();
+    expect([...loader.loaded.keys()]).toEqual(['id-u']);
+    expect(m.rows().map((r) => r.state)).toEqual(['loaded']);
+  });
+
+  it('U5: 켤 때 읽는 중에 부른 suspend는 그 읽기가 끝난 뒤에 내린다', async () => {
+    const root = profile();
+    const dir = extDir(root, 'w');
+    const prof = profile();
+    writeFileSync(join(prof, EXTENSIONS_FILE_NAME), JSON.stringify({ extensions: [{ path: dir, enabled: true }] }));
+    let release: () => void = () => undefined;
+    const loader = fakeLoader();
+    const real = loader.loadExtension;
+    loader.loadExtension = vi.fn(async (path: string, opts: { allowFileAccess: boolean }) => { await new Promise<void>((ok) => { release = ok; }); return real(path, opts); });
+    const m = new ExtensionManager(loader, prof, () => undefined);
+    await m.loadAll(10); // 기다림을 넘겨 읽기는 아직 진행 중
+    const down = m.suspend();
+    await vi.waitFor(() => expect(loader.loadExtension).toHaveBeenCalled());
+    release();
+    expect(await down).toBe(1);
+    expect(loader.loaded.size).toBe(0);
+    expect(m.rows()[0].state).toBe('suspended');
+  });
+
+  it('U6: 내리기에 실패하면 suspend가 그 오류로 거부되고, 확장은 켜진 그대로 남는다', async () => {
+    const { loader, m } = await setup();
+    loader.removeExtension = vi.fn(() => { throw new Error('remove failed'); });
+    await expect(m.suspend()).rejects.toThrow('remove failed');
+    expect(m.rows()[0].state).toBe('loaded');
+    expect(await m.suspend().catch(() => 'again')).toBe('again'); // 내리지 못한 상태로 굳지 않고 다음에도 다시 시도한다
+  });
+});
