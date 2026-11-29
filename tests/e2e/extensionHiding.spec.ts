@@ -4,6 +4,7 @@
 import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { CdpClient, createSession, evaluate, humanUi, launch, targets, tempDir, waitFor, type SessionInfo } from './helpers';
+import { McpClient } from './mcpClient';
 import { startTestServer, type TestServer } from '../fixtures/server';
 import type { RunningApp } from '../../src/launcher/app';
 import type { CdpMessage } from '../../src/launcher/cdpPipe';
@@ -372,4 +373,20 @@ test('F6: 확장 스크립트에서만 멈추면(예외 멈춤) 에이전트 탭
   await sleep(500);
   expect(await ticks(), '페이지가 멈추지 않았다(타이머가 돈다)').toBeGreaterThan(first);
   c.close();
+});
+
+test('H7: 확장이 켜진 채 chrome-devtools-mcp로 이동 중 wait_for·take_snapshot이 재시도 끝에 성공한다(검증 2회차 D의 결과)', async () => {
+  const s = await createSession(app);
+  const mcp = await McpClient.start(s.browserUrl);
+  try {
+    const pageId = Number(/(\d+):/.exec(await mcp.tool('list_pages'))?.[1]);
+    await mcp.tool('navigate_page', { pageId, type: 'url', url: `${server.base}/a` });
+    const before = blocked.length;
+    // 도구가 기다리는 사이에 페이지가 다른 문서로 간다(문맥이 사라지고 새로 생긴다)
+    await mcp.tool('evaluate_script', { pageId, function: '() => { setTimeout(() => { location.href = "/slow?ms=800"; }, 100); return 1; }' });
+    await mcp.tool('wait_for', { pageId, text: ['done'] });
+    expect(await mcp.tool('take_snapshot', { pageId })).toContain('done');
+    test.info().annotations.push({ type: 'blocked', description: JSON.stringify(blocked.slice(before)) });
+    expect(blocked.slice(before).filter((b) => b.reason.includes('확장')), '확장 문구로 막힌 명령이 없다').toEqual([]);
+  } finally { mcp.stop(); }
 });
