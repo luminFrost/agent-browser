@@ -18,9 +18,12 @@
    - 거부하는 명령: `contextId`·`executionContextId`·`uniqueContextId`·`objectId`·`promiseObjectId`·`arguments[].objectId`가 **보인 문맥이 아닌 것**(숨긴 문맥, 런처가 모르는 문맥, 형식이 다른 객체 id)을 가리키면, 그리고 `Runtime.addBinding`의 `executionContextName`이 숨긴 문맥 이름이면 `-32000 "agent-browser: 확장 프로그램의 실행 문맥은 쓸 수 없다"`. `--log-blocked`에 남는다. `Page.createIsolatedWorld`로 에이전트가 만든 문맥은 쓸 수 있다.
    - 두 가정을 E2E로 고정했다: 같은 대상의 다른 CDP 세션도 같은 문맥 id를 본다, 객체 id 가운데 수 = 문맥 id(`tests/e2e/extensionHiding.spec.ts`). Chromium이 이 형식을 바꾸면 이 시험이 먼저 깨진다.
    - 거부 목록이 아니라 "보인 문맥만 허용"으로 한 이유: 새 매개변수·추측한 id가 기본으로 막힌다.
+   - **숫자 문맥 id는 렌더러 프로세스마다 새로 매겨진다**(다른 사이트로 옮기면 겹친다, 검증 1회차). 그래서 기록은 출처(런처 감시 세션·에이전트 세션)마다 두고 그 출처의 `executionContextsCleared`로 비운다. 문맥이 사라지면(`Destroyed`) 보인 id만 지우고 숨긴 id는 Cleared까지 남긴다. 감시하는 탭은 감시 세션이 지금 보는 문맥만 허용한다. `Runtime.evaluate`·`Runtime.callFunctionOn`의 숫자 id는 감시 세션이 본 `uniqueContextId`(프로세스를 넘어 유일)로 바꿔 넘긴다. 지난 프로세스의 id로 보낸 명령이 새 프로세스의 확장 문맥에서 돌지 않게 하려는 것이다.
+4. **확장 출처 자식 대상(D-9):** 에이전트 탭 안의 `chrome-extension://` iframe은 별도 대상(OOPIF)이고, 그 기본 문맥이 확장 페이지 자체다. 그래서 `Target.attachedToTarget`의 대상 주소가 `chrome-extension://`이면 에이전트에게 주지 않고 런처가 뗀다. 이미 준 대상의 주소가 나중에 확장 출처로 바뀌면(`targetInfoChanged`) 그 세션을 빼앗아 뗀다. 에이전트 탭의 프레임 이동 막기(`will-frame-navigate`, ADR-0006)와 겹쳐 두 겹으로 막는다.
 
 ## 결과
 - 확장이 바꾼 DOM은 에이전트 페이지에도 보인다. 확장 코드가 에이전트 탭에서 하는 일(페이지 읽기 등)은 막지 않는다(RK-15 수용: 사람이 직접 만든 확장만이라는 전제).
 - 세션 탭마다 런처 CDP 세션이 하나씩 더 붙는다(Runtime 이벤트를 받는 비용).
-- 다른 프로세스 iframe(OOPIF) 대상은 런처가 따로 붙지 않는다. 그 문맥은 에이전트 세션에 온 것만 알고, 모르는 id는 거부된다(에이전트가 그 대상에서 Runtime을 켜지 않고 문맥 id를 쓰면 막힌다).
+- 다른 프로세스 웹 iframe(OOPIF)·worker 대상은 런처가 따로 붙지 않는다. 그 문맥은 에이전트 세션에 온 것만 안다. 그래서 에이전트가 그 대상에서 Runtime을 켜지 않고 문맥 id나 객체 id를 쓰면 모르는 문맥으로 거부된다. Playwright·puppeteer는 Runtime을 켜므로 영향이 없다.
+- `DOM.resolveNode`·`Runtime.addBinding`은 uniqueContextId를 받지 않아 숫자 id 그대로 넘긴다. 프로세스가 바뀌는 순간에 지난 id로 보낸 명령이 새 확장 문맥에 닿는 틈은 남는다. 다만 얻는 것은 확장 세계의 객체 id(이후 명령은 감시 세션이 숨긴 문맥으로 기록해 거부)나 바인딩 노출(호출 이벤트는 걸러짐)뿐이다.
 - macOS에서 실제 확장 폴더 추가는 회사 PC 확인표 0.4.0으로 본다.
