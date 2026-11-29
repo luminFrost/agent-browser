@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { createSession, evaluate, humanUi, launch, shown, targets, tempDir, waitFor } from './helpers';
+import { createSession, evaluate, humanUi, launch, setFollow, shown, targets, tempDir, waitFor } from './helpers';
 import { startTestServer, type TestServer } from '../fixtures/server';
 import type { RunningApp } from '../../src/launcher/app';
 
@@ -110,4 +110,37 @@ test('E3: 끄기·다시 읽기·지우기, manifest 없는 폴더는 오류 카
   await command(app, { cmd: 'extensionRemove', path: empty });
   await waitFor(async () => (await rows(app!)).length === 0, '지움');
   expect(saved(profile)).toEqual({ extensions: [] });
+});
+
+const screenOpen = (a: RunningApp) => ui(a, `!document.querySelector('#screen').hidden`);
+
+test('F1: 확장 화면을 열면 사람 창 UI가 키보드를 받아 Esc로 닫히고, ✕로도 닫힌다(검증 1회차 F1)', async () => {
+  app = await launch({ hidden: false });
+  await waitFor(async () => (await shown(app!)).humanTabShown === true, '첫 내 탭');
+  await markOn(app, '/a'); // 포커스가 내 탭(웹 페이지)에 있는 채로
+  await app.request({ type: 'clickMenu', id: 'manage-extensions' }, 'done');
+  await waitFor(async () => (await screenOpen(app!)) === true, '확장 화면');
+  // 숨긴 내 탭이 키보드를 쥐고 있으면 Esc가 UI에 오지 않는다
+  await waitFor(async () => (await ui(app!, 'document.hasFocus()')) === true, 'UI가 포커스를 받음');
+  const target = (await humanUi(app)).targetId;
+  const { sessionId } = await app.rawCdp.send('Target.attachToTarget', { targetId: target, flatten: true });
+  for (const type of ['keyDown', 'keyUp']) await app.rawCdp.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, sessionId as string);
+  await app.rawCdp.send('Target.detachFromTarget', { sessionId });
+  await waitFor(async () => (await screenOpen(app!)) === false && (await shown(app!)).humanTabShown === true, 'Esc로 닫힘');
+  await app.request({ type: 'clickMenu', id: 'manage-extensions' }, 'done');
+  await waitFor(async () => (await screenOpen(app!)) === true, '다시 엶');
+  await ui(app, `document.querySelector('#screen .screen-close').click()`);
+  await waitFor(async () => (await screenOpen(app!)) === false && (await shown(app!)).humanTabShown === true, '✕로 닫힘');
+});
+
+test('F4: 따라 보기가 켜져 있어도 에이전트가 움직였다고 확장 화면이 저절로 닫히지 않는다(검증 1회차 F4)', async () => {
+  app = await launch({ hidden: false, keepFollow: true });
+  await waitFor(async () => (await shown(app!)).humanTabShown === true, '첫 내 탭');
+  await setFollow(app, true);
+  await app.request({ type: 'clickMenu', id: 'manage-extensions' }, 'done');
+  await waitFor(async () => (await screenOpen(app!)) === true, '확장 화면');
+  await createSession(app); // 따라 보기는 새 세션으로 옮겨 간다
+  await new Promise((r) => setTimeout(r, 1000));
+  expect(await screenOpen(app)).toBe(true);
+  expect((await shown(app)).view).toBe('human');
 });

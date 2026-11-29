@@ -9,6 +9,11 @@ import type { ExtensionView } from '../shared/tabState';
  */
 
 export const EXTENSIONS_FILE_NAME = 'extensions.json';
+/**
+ * 앱을 켤 때 확장 읽기를 기다리는 최대 시간. 보통 확장은 이 안에 읽혀 첫 내 탭에서 콘텐츠 스크립트가 돈다(E2).
+ * 넘으면 기다리지 않고 사람 창을 띄운다: 읽기는 계속되고, 끝난 뒤 연 페이지부터 돈다(검증 1회차 F5: 런처 ready를 막지 않게)
+ */
+export const EXTENSION_START_WAIT_MS = 3_000;
 const MANIFEST = 'manifest.json';
 
 export interface ExtensionEntry { path: string; enabled: boolean }
@@ -56,6 +61,8 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export class ExtensionManager {
   private list: ExtensionRow[] = [];
+  /** 조작을 하나씩 차례로 한다(이어 누른 켜기·끄기·다시 읽기·지우기가 엇갈리지 않게, 검증 1회차 F2) */
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly loader: ExtensionLoader,
@@ -65,50 +72,78 @@ export class ExtensionManager {
 
   rows(): ExtensionRow[] { return this.list.map((r) => ({ ...r })); }
 
-  /** 앱을 켤 때: 저장된 목록에서 켜진 항목을 차례로 읽는다(사람 탭을 만들기 전에 부른다) */
-  async loadAll(): Promise<void> {
-    this.list = readExtensionList(this.profileDir).map((e) => ({ ...e, state: 'disabled' as const }));
-    for (const row of this.list) if (row.enabled) await this.load(row);
-    this.changed(false);
+  /**
+   * 앱을 켤 때: 저장된 목록에서 켜진 항목을 차례로 읽는다(사람 탭을 만들기 전에 부른다).
+   * maxWaitMs까지만 기다린다. 그 뒤에도 읽기는 계속되고 끝나면 onChange로 알린다
+   */
+  async loadAll(maxWaitMs = EXTENSION_START_WAIT_MS): Promise<void> {
+    const done = this.run(async () => {
+      this.list = readExtensionList(this.profileDir).map((e) => ({ ...e, state: 'disabled' as const }));
+      for (const row of this.list) if (row.enabled) await this.load(row);
+      this.changed(false);
+    });
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([done, new Promise<void>((ok) => { timer = setTimeout(ok, maxWaitMs); })]);
+    clearTimeout(timer);
   }
 
   /** 사람이 고른 폴더를 더한다. 같은 경로·같은 확장 id면 이미 있는 항목을 돌려준다 */
-  async add(path: string): Promise<ExtensionRow> {
-    const existing = this.find(path);
-    if (existing) return { ...existing };
-    const row: ExtensionRow = { path, enabled: true, state: 'disabled' };
-    await this.load(row);
-    const same = row.id !== undefined ? this.list.find((r) => r.id === row.id) : undefined;
-    if (same) return { ...same }; // 같은 확장을 다른 경로로 다시 고름: Electron은 같은 확장을 돌려준다
-    this.list.push(row);
-    this.changed(true);
-    return { ...row };
+  add(path: string): Promise<ExtensionRow> {
+    return this.run(async () => {
+      const existing = this.find(path);
+      if (existing) return { ...existing };
+      const row: ExtensionRow = { path, enabled: true, state: 'disabled' };
+      await this.load(row);
+      const same = row.id !== undefined ? this.list.find((r) => r.id === row.id) : undefined;
+      if (same) {
+        // 같은 확장을 다른 경로로 다시 고름: 있는 항목을 그대로 둔다. 그 항목이 꺼져 있는데 방금 읽혀 버렸으면 다시 뺀다(검증 1회차 F2)
+        if (same.state !== 'loaded' && row.state === 'loaded' && row.id) {
+          try { this.loader.removeExtension(row.id); } catch { /* 이미 빠졌다 */ }
+        }
+        return { ...same };
+      }
+      this.list.push(row);
+      this.changed(true);
+      return { ...row };
+    });
   }
 
-  async setEnabled(path: string, on: boolean): Promise<void> {
-    const row = this.find(path);
-    if (!row) return;
-    if (on) await this.load(row);
-    else { this.unload(row); row.enabled = false; row.state = 'disabled'; }
-    this.changed(true);
+  setEnabled(path: string, on: boolean): Promise<void> {
+    return this.run(async () => {
+      const row = this.find(path);
+      if (!row) return;
+      if (on) await this.load(row);
+      else { this.unload(row); row.enabled = false; row.state = 'disabled'; }
+      this.changed(true);
+    });
   }
 
   /** 고친 확장을 반영한다: 빼고 다시 읽는다 */
-  async reload(path: string): Promise<void> {
-    const row = this.find(path);
-    if (!row) return;
-    this.unload(row);
-    await this.load(row);
-    this.changed(true);
+  reload(path: string): Promise<void> {
+    return this.run(async () => {
+      const row = this.find(path);
+      if (!row) return;
+      this.unload(row);
+      await this.load(row);
+      this.changed(true);
+    });
   }
 
   /** 빼고 목록에서 지운다. 폴더는 그대로 */
-  remove(path: string): void {
-    const row = this.find(path);
-    if (!row) return;
-    this.unload(row);
-    this.list = this.list.filter((r) => r !== row);
-    this.changed(true);
+  remove(path: string): Promise<void> {
+    return this.run(async () => {
+      const row = this.find(path);
+      if (!row) return;
+      this.unload(row);
+      this.list = this.list.filter((r) => r !== row);
+      this.changed(true);
+    });
+  }
+
+  private run<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(fn);
+    this.queue = next.catch(() => undefined);
+    return next;
   }
 
   private find(path: string) { return this.list.find((r) => norm(r.path) === norm(path)); }

@@ -590,6 +590,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   let lastApprovals: ApprovalView[] = [];
   /** 지금 보는 세션이 승인을 기다리면 따라 보기가 다른 세션으로 옮기지 않는다(사람이 답할 화면을 빼앗지 않게) */
   const holdForApproval = () => viewing !== null && lastApprovals.some((a) => a.sessionId === viewing);
+  /** 따라 보기가 에이전트를 따라가도 되는가: 승인을 기다리는 세션을 보는 중이거나 내 탭 자리 화면(확장 등)을 연 동안은 아니다(검증 1회차 F4) */
+  const mayFollow = () => follow && !holdForApproval() && screen === null;
   const showApprovals = (approvals: ApprovalView[]) => {
     lastApprovals = approvals;
     if (!win.isDestroyed()) win.webContents.send('human:approvals', approvals);
@@ -640,7 +642,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       sessions.set(sessionId, strip);
       lastMove.set(sessionId, moveOf(strip));
       restack(); // 첫 탭은 등록 전에 생겨 비켜 두지 못했다
-      if (follow && !holdForApproval()) setViewing(sessionId);
+      if (mayFollow()) setViewing(sessionId);
     },
     removeSession: (sessionId) => {
       if (viewing === sessionId) setViewing(null);
@@ -654,7 +656,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
         const move = moveOf(strip);
         const moved = lastMove.get(sessionId) !== move;
         lastMove.set(sessionId, move);
-        if (follow && moved && viewing !== sessionId && !holdForApproval()) return setViewing(sessionId);
+        if (moved && viewing !== sessionId && mayFollow()) return setViewing(sessionId);
       }
       if (viewing === sessionId) sendToolbar();
     },

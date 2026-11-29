@@ -114,9 +114,73 @@ describe('ExtensionManager (F-BR-12, E2·E3)', () => {
     expect(loader.removeExtension).toHaveBeenCalledWith('id-b');
     expect(loader.loaded.has('id-b')).toBe(true);
 
-    m.remove(b);
+    await m.remove(b);
     expect(loader.loaded.has('id-b')).toBe(false);
     expect(m.rows().map((r) => r.path)).toEqual([a]);
     expect(readExtensionList(dir)).toEqual([{ path: a, enabled: false }]);
+  });
+});
+
+describe('ExtensionManager 후속(검증 1회차 F2·F5)', () => {
+  it('F2: 꺼 둔 확장과 같은 확장(id)을 다른 폴더로 더해도 꺼진 그대로이고, 읽혀 버린 것은 다시 뺀다', async () => {
+    const root = profile();
+    const a = extDir(root, 'same');
+    const b = join(root, 'copy');
+    mkdirSync(b);
+    writeFileSync(join(b, 'manifest.json'), readFileSync(join(a, 'manifest.json')));
+    const loader = fakeLoader();
+    const m = new ExtensionManager(loader, profile(), () => undefined);
+    await m.add(a);
+    await m.setEnabled(a, false);
+    const r = await m.add(b);
+    expect(r.path).toBe(a);
+    expect(m.rows()).toEqual([expect.objectContaining({ path: a, enabled: false, state: 'disabled' })]);
+    expect(loader.loaded.has('id-same')).toBe(false); // 화면은 꺼짐인데 실제로 켜져 있으면 안 된다
+  });
+
+  it('F2: 켜기·끄기·다시 읽기·지우기를 이어 눌러도 차례대로 처리되고 마지막 상태가 목록·파일과 같다', async () => {
+    const root = profile();
+    const dir = extDir(root, 'q');
+    const prof = profile();
+    let release: () => void = () => undefined;
+    const loader = fakeLoader();
+    const slow = loader.loadExtension;
+    loader.loadExtension = vi.fn(async (path: string, opts: { allowFileAccess: boolean }) => {
+      await new Promise<void>((ok) => { release = ok; });
+      return slow(path, opts);
+    });
+    const m = new ExtensionManager(loader, prof, () => undefined);
+    const adding = m.add(dir);
+    const off = m.setEnabled(dir, false); // 읽는 중에 끄기
+    await vi.waitFor(() => expect(loader.loadExtension).toHaveBeenCalled());
+    release();
+    await adding;
+    await off;
+    expect(m.rows()).toEqual([expect.objectContaining({ path: dir, enabled: false, state: 'disabled' })]);
+    expect(loader.loaded.has('id-q')).toBe(false);
+    expect(JSON.parse(readFileSync(join(prof, EXTENSIONS_FILE_NAME), 'utf8')).extensions).toEqual([{ path: dir, enabled: false }]);
+  });
+
+  it('F5: 켤 때 읽기가 오래 걸리는 확장이 있어도 정한 시간만 기다리고 돌아온다. 읽기는 계속돼 끝나면 알린다', async () => {
+    const root = profile();
+    const dir = extDir(root, 'slow');
+    const prof = profile();
+    writeFileSync(join(prof, EXTENSIONS_FILE_NAME), JSON.stringify({ extensions: [{ path: dir, enabled: true }] }));
+    let release: () => void = () => undefined;
+    const loader = fakeLoader();
+    const real = loader.loadExtension;
+    loader.loadExtension = vi.fn(async (path: string, opts: { allowFileAccess: boolean }) => {
+      await new Promise<void>((ok) => { release = ok; });
+      return real(path, opts);
+    });
+    const seen: string[] = [];
+    const m = new ExtensionManager(loader, prof, (rows) => seen.push(rows.map((r) => r.state).join()));
+    const started = Date.now();
+    await m.loadAll(50);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(loader.loaded.size).toBe(0);
+    release();
+    await vi.waitFor(() => expect(m.rows()[0].state).toBe('loaded'));
+    expect(seen.at(-1)).toBe('loaded');
   });
 });

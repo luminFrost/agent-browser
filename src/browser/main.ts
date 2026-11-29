@@ -480,7 +480,7 @@ app.whenReady().then(async () => {
   shared.setPermissionCheckHandler(() => false);
   installFormGate(shared, sessionOfContents, approvals);
   extensions = new ExtensionManager(shared.extensions, app.getPath('userData'), (rows) => human?.showExtensions(rows));
-  await extensions.loadAll(); // 사람 탭을 만들기 전에(F-BR-12)
+  await extensions.loadAll(); // 사람 탭을 만들기 전에(F-BR-12). 오래 걸리면 EXTENSION_START_WAIT_MS까지만 기다린다(F5)
   installDownloadGate(shared, {
     sessionOf: sessionOfContents,
     isHuman: (contentsId) => human?.tabs.webContentsIds.includes(contentsId) ?? false,
@@ -512,7 +512,7 @@ app.whenReady().then(async () => {
     extensionAdd: () => void addExtension(),
     extensionToggle: (path, on) => void extensions?.setEnabled(path, on),
     extensionReload: (path) => void extensions?.reload(path),
-    extensionRemove: (path) => extensions?.remove(path),
+    extensionRemove: (path) => void extensions?.remove(path),
   }, {
     initial: readSettings(app.getPath('userData')).followAgents,
     save: (on) => writeSettings(app.getPath('userData'), { ...readSettings(app.getPath('userData')), followAgents: on }),
