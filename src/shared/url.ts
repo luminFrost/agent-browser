@@ -25,3 +25,6 @@ export function isAgentNavigable(url: string): boolean {
     return false;
   }
 }
+
+/** 확장 페이지 주소(chrome-extension://). 이런 대상은 에이전트에게 보이지 않는다(ADR-0012) */
+export const isExtensionUrl = (v: unknown): boolean => typeof v === 'string' && v.startsWith('chrome-extension://');

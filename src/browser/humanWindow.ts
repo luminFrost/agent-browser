@@ -421,7 +421,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   const lastMove = new Map<string, string>();
   const moveOf = (strip: TabStrip) => {
     const s = strip.state();
-    return `${s.activeId}|${s.tabs.find((t) => t.id === s.activeId)?.url ?? ''}`;
+    // 막 만든 탭은 주소가 잠깐 비어 있다가 about:blank가 된다: 그것을 이동으로 보지 않는다(런처의 감시 세션을 지운 뒤 드러난 경합, 20261129-ext-unload)
+    return `${s.activeId}|${s.tabs.find((t) => t.id === s.activeId)?.url || 'about:blank'}`;
   };
   const sendSessions = () => { if (!win.isDestroyed()) win.webContents.send('human:sessions', { sessions: lastSessions, viewing, follow }); };
   const setFollow = (on: boolean) => {

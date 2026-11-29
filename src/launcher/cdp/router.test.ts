@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { CdpMessage, CdpPipe } from '../cdpPipe';
 import type { Connection } from './connection';
@@ -154,13 +154,11 @@ describe('Router (spec-ext-hiding H4·H5·F3: 확장 주소 대상과 자식 감
     expect(a.got).toEqual([]);
   });
 
-  it('자기 탭의 주 프레임이 확장 주소로 가기 시작하면 그 이벤트는 주지 않되 세션은 그대로다(막힌 이동일 수 있다, 검증 3회차 Major-2)', () => {
+  it('자기 탭의 주 프레임이 확장 주소로 가기 시작하기만 해서는 세션을 빼앗지 않는다(막힌 이동일 수 있다, 검증 3회차 Major-2)', () => {
     const { pipe, router, a } = ownedPage();
-    const before = a.got.length;
     pipe.emitBrowser({ sessionId: 'PS', method: 'Page.frameStartedNavigating', params: { frameId: 'P', url: 'chrome-extension://abc/frame.html', loaderId: 'L' } });
     expect(router.ownerOf('PS')).toBe(a.conn);
     expect(detached(pipe, 'PS')).toBe(false);
-    expect(a.got.length).toBe(before);
   });
 
   it('주 프레임이 확장 주소로 커밋되면(frameNavigated) 세션을 빼앗고 에이전트에게 detachedFromTarget을 알린다(검증 3회차 Major-2)', () => {
@@ -221,36 +219,6 @@ describe('Router (spec-ext-hiding H4·H5·F3: 확장 주소 대상과 자식 감
     expect(a.got).toEqual([{ id: 7, error: { code: -32000, message: 'agent-browser: 확장 프로그램 페이지인 탭에는 붙을 수 없다' } }]);
   });
 
-  it('자식 프레임이 확장 주소로 가는 Page 이벤트는 주지 않되 세션은 그대로다(확장 iframe은 따로 막힌다)', () => {
-    const { pipe, router, a } = ownedPage();
-    const before = a.got.length;
-    pipe.emitBrowser({ sessionId: 'PS', method: 'Page.frameNavigated', params: { frame: { id: 'F', parentId: 'P', url: 'chrome-extension://abc/frame.html' } } });
-    pipe.emitBrowser({ sessionId: 'PS', method: 'Network.requestWillBeSent', params: { requestId: 'r1', request: { url: 'chrome-extension://abc/x.png' } } });
-    expect(a.got.length).toBe(before);
-    expect(router.ownerOf('PS')).toBe(a.conn);
-    pipe.emitBrowser({ sessionId: 'PS', method: 'Network.requestWillBeSent', params: { requestId: 'r2', request: { url: 'http://127.0.0.1:1/x.png' } } });
-    expect(a.got.length).toBe(before + 1);
-  });
-
-  it('주지 않은 확장 주소의 가로챈 요청은 런처가 이어 보낸다(멈춘 채 남지 않게)', () => {
-    const { pipe } = ownedPage();
-    pipe.emitBrowser({ sessionId: 'PS', method: 'Fetch.requestPaused', params: { requestId: 'q1', request: { url: 'chrome-extension://abc/x.js' } } });
-    expect(pipe.calls.some((c) => c.method === 'Fetch.continueRequest' && c.params.requestId === 'q1')).toBe(true);
-  });
-});
-
-describe('Router (검증 1회차 F6: 확장 프레임만 있는 멈춤)', () => {
-  it('주지 않은 Debugger.paused는 런처가 그 세션에서 resume한다. 보여 준 멈춤은 건드리지 않는다', () => {
-    const pipe = new FakePipe();
-    const router = new Router(pipe as unknown as CdpPipe);
-    const a = fakeConn('A');
-    router.forward(a.conn, { id: 1, method: 'Target.attachToTarget', params: { targetId: 'P', flatten: true } });
-    pipe.emitBrowser(attachedEvent('PS', 'P'));
-    pipe.emitBrowser({ sessionId: 'PS', method: 'Debugger.paused', params: { callFrames: [{ location: { scriptId: 's1' }, url: 'http://127.0.0.1:1/a.js' }], reason: 'other' } });
-    expect(pipe.calls.some((c) => c.method === 'Debugger.resume')).toBe(false);
-    pipe.emitBrowser({ sessionId: 'PS', method: 'Debugger.paused', params: { callFrames: [{ location: { scriptId: 's2' }, url: 'chrome-extension://abc/cs.js' }], reason: 'exception' } });
-    expect(pipe.calls.some((c) => c.method === 'Debugger.resume')).toBe(true);
-  });
 });
 
 describe('Router (검증 4회차 CR-1·CR-11)', () => {
@@ -271,17 +239,4 @@ describe('Router (검증 4회차 CR-1·CR-11)', () => {
     expect(a.got.filter((m) => m.result)).toEqual([]);
   });
 
-  it('CR-11: 감시 세션이 콘솔·예외 객체를 받으면 잠시 뒤 console 객체 그룹을 놓는다(렌더러 메모리가 쌓이지 않게)', async () => {
-    vi.useFakeTimers();
-    try {
-      const pipe = new FakePipe();
-      const router = new Router(pipe as unknown as CdpPipe);
-      void (router as unknown as { watchSession(s: string, t: string): Promise<void> }).watchSession('WS', 'P');
-      for (let i = 0; i < 5; i++) pipe.emitBrowser({ sessionId: 'WS', method: 'Runtime.consoleAPICalled', params: { type: 'log', executionContextId: 1, args: [{ type: 'object', objectId: `1.1.${i}` }] } });
-      expect(pipe.calls.filter((c) => c.method === 'Runtime.releaseObjectGroup')).toEqual([]);
-      await vi.advanceTimersByTimeAsync(2000);
-      const released = pipe.calls.filter((c) => c.method === 'Runtime.releaseObjectGroup');
-      expect(released.map((c) => c.params)).toEqual([{ objectGroup: 'console' }]);
-    } finally { vi.useRealTimers(); }
-  });
 });

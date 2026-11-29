@@ -1,11 +1,8 @@
 import type { CdpMessage, CdpPipe } from '../cdpPipe';
 import type { Connection } from './connection';
-import { ContextRegistry, filterContextEvent, isExtensionUrl } from './contexts';
+import { isExtensionUrl } from '../../shared/url';
 import { SessionScope, type TabActions } from './scope';
 import { blockedError, type TargetInfo } from './types';
-
-/** 감시 세션의 콘솔 객체를 놓기까지 모으는 시간 */
-const CONSOLE_RELEASE_DELAY_MS = 1_000;
 
 interface Pending {
   conn: Connection;
@@ -43,25 +40,12 @@ export class Router {
   private readonly internalSessions = new Map<string, (m: CdpMessage) => void>();
   /** tab 대상 → 그 안의 page 대상. puppeteer는 tab에 붙어 page를 받는다(design.md) */
   private readonly pageOfTab = new Map<string, Promise<string | undefined>>();
-  /** 대상별 실행 문맥 기록. 런처 감시 세션만 채운다. 확장 문맥을 숨긴다(F-CP-10, ADR-0012, spec-ext-hiding) */
-  private readonly contexts = new Map<string, ContextRegistry>();
-  /**
-   * 대상 → 런처 감시 세션(Runtime을 켠 세션: 에이전트가 Runtime을 켜지 않아도 모든 문맥을 안다).
-   * 세션 탭(page)은 addTarget에서 붙고, 그 자식(웹 OOPIF·worker)은 감시 세션의 autoAttach로 붙는다(검증 2회차 B)
-   */
-  private readonly watchers = new Map<string, Promise<string | undefined>>();
-  /** 런처 감시 세션 → 그 대상 */
-  private readonly watchTargets = new Map<string, string>();
-  /** 런처 감시 세션 → autoAttach로 받은 자식 감시 세션 */
-  private readonly watchChildren = new Map<string, Set<string>>();
   /** 에이전트에게 주지 않고 런처가 뗀 확장 출처 세션: 그 detachedFromTarget도 주지 않는다 */
   private readonly withheld = new Set<string>();
   /** 위 가운데 attach 응답이 아직 안 온 것: 응답이 와도 주인으로 삼지 않고 오류로 답한다(검증 3회차 Major-3) */
   private readonly withheldAttach = new Set<string>();
   /** 자식 세션 → 부모 세션(빼앗을 때 detachedFromTarget을 부모 세션으로 알린다) */
   private readonly parentSession = new Map<string, string>();
-  /** 감시 세션 → console 객체 그룹을 놓을 타이머(감시 세션은 콘솔 객체를 쓰지 않는다, 검증 4회차 CR-11) */
-  private readonly consoleRelease = new Map<string, NodeJS.Timeout>();
 
   constructor(readonly pipe: CdpPipe) {
     pipe.on('message', (m: CdpMessage) => this.onMessage(m));
@@ -90,10 +74,7 @@ export class Router {
   visibleTo(scope: SessionScope, targetId: unknown): boolean { return scope.owns(targetId) && !this.isExtensionTarget(targetId); }
 
   removeScope(id: string): void {
-    const scope = this.scopes.get(id);
     this.scopes.delete(id);
-    // 세션을 끝내면 tabRemoved보다 먼저 범위가 없어진다: 그 탭의 감시 세션을 여기서 거둔다
-    for (const targetId of scope?.targets ?? []) this.unwatchIfUnowned(targetId);
   }
 
   /**
@@ -115,9 +96,6 @@ export class Router {
         await scope.addTarget(tabId);
         if (this.removedWhileAdding.has(key)) return; // tab을 더하는 동안 닫혔다(짝 tab은 removeTarget이 이미 뺐다)
       }
-      // 에이전트가 page에 붙기 전에 문맥을 다 알아 둔다(범위에 들기 전이라 이 attach를 기다리는 에이전트 연결은 없다)
-      await this.watchContexts(pageId);
-      if (this.removedWhileAdding.has(key)) return this.unwatchIfUnowned(pageId);
       await scope.addTarget(pageId);
     } finally {
       this.adding.delete(key);
@@ -136,102 +114,6 @@ export class Router {
       scope.removeTarget(tabId);
       this.pageOfTab.delete(tabId);
     }
-    this.unwatchIfUnowned(pageId);
-  }
-
-  /** 세션 sessionId가 쓰는 문맥 기록(그 세션이 붙은 대상의 것). 대상을 모르면 빈 기록: 문맥을 가리키는 명령은 모두 거부된다 */
-  contextsForSession(sessionId: string): ContextRegistry {
-    const target = this.sessionTargets.get(sessionId);
-    return target ? this.registry(target) : new ContextRegistry();
-  }
-
-  private registry(key: string): ContextRegistry {
-    let r = this.contexts.get(key);
-    if (!r) { r = new ContextRegistry(); this.contexts.set(key, r); }
-    return r;
-  }
-
-  private watchContexts(targetId: string): Promise<string | undefined> {
-    let w = this.watchers.get(targetId);
-    if (!w) { w = this.startWatch(targetId); this.watchers.set(targetId, w); }
-    return w;
-  }
-
-  private async startWatch(targetId: string): Promise<string | undefined> {
-    const attached = await this.pipe.send('Target.attachToTarget', { targetId, flatten: true }).catch(() => undefined);
-    const sessionId = attached?.sessionId as string | undefined;
-    if (!sessionId) return undefined;
-    await this.watchSession(sessionId, targetId);
-    return sessionId;
-  }
-
-  /** 런처 감시 세션을 켠다: Runtime으로 문맥을 보고, 자식 대상에도 감시 세션을 붙인다(멈추지 않게 waitForDebuggerOnStart는 끈다) */
-  private async watchSession(sessionId: string, targetId: string): Promise<void> {
-    const reg = this.registry(targetId);
-    this.watchTargets.set(sessionId, targetId);
-    this.internalSessions.set(sessionId, (m) => this.onWatchEvent(sessionId, reg, m));
-    // 이미 있는 문맥은 응답 전에 executionContextCreated로 온다
-    await this.pipe.send('Runtime.enable', {}, sessionId).catch(() => undefined);
-    await this.pipe.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId).catch(() => undefined);
-  }
-
-  private onWatchEvent(sessionId: string, reg: ContextRegistry, m: CdpMessage): void {
-    if (m.method === 'Runtime.consoleAPICalled' || m.method === 'Runtime.exceptionThrown') this.releaseConsoleSoon(sessionId);
-    if (m.method?.startsWith('Runtime.')) return reg.observe(m);
-    const child = m.params?.sessionId;
-    if (typeof child !== 'string') return;
-    if (m.method === 'Target.attachedToTarget') {
-      const info = m.params?.targetInfo as TargetInfo | undefined;
-      // 확장 출처 자식은 에이전트에게도 주지 않는다(감시할 것이 없다). 이미 감시하는 대상이면 겹쳐 붙지 않는다
-      if (!info?.targetId || isExtensionUrl(info.url) || this.watchers.has(info.targetId)) {
-        this.pipe.send('Target.detachFromTarget', { sessionId: child }).catch(() => undefined);
-        return;
-      }
-      let kids = this.watchChildren.get(sessionId);
-      if (!kids) { kids = new Set(); this.watchChildren.set(sessionId, kids); }
-      kids.add(child);
-      this.watchers.set(info.targetId, this.watchSession(child, info.targetId).then(() => child));
-    } else if (m.method === 'Target.detachedFromTarget') {
-      this.dropWatch(child);
-    }
-  }
-
-  /** V8은 Runtime을 켠 세션마다 콘솔·예외의 객체를 console 그룹에 묶어 둔다: 감시 세션 몫은 모아서 놓는다 */
-  private releaseConsoleSoon(sessionId: string): void {
-    if (this.consoleRelease.has(sessionId)) return;
-    this.consoleRelease.set(sessionId, setTimeout(() => {
-      this.consoleRelease.delete(sessionId);
-      if (!this.watchTargets.has(sessionId)) return;
-      this.pipe.send('Runtime.releaseObjectGroup', { objectGroup: 'console' }, sessionId).catch(() => undefined);
-    }, CONSOLE_RELEASE_DELAY_MS));
-  }
-
-  /** 감시 세션과 그 자식 감시 세션의 기록을 지운다 */
-  private dropWatch(sessionId: string): void {
-    clearTimeout(this.consoleRelease.get(sessionId));
-    this.consoleRelease.delete(sessionId);
-    for (const child of this.watchChildren.get(sessionId) ?? []) this.dropWatch(child);
-    this.watchChildren.delete(sessionId);
-    this.internalSessions.delete(sessionId);
-    const targetId = this.watchTargets.get(sessionId);
-    this.watchTargets.delete(sessionId);
-    if (targetId === undefined) return;
-    this.watchers.delete(targetId);
-    this.contexts.delete(targetId);
-  }
-
-  /** 어느 범위에도 없는 대상이면 문맥 감시를 그만둔다 */
-  private unwatchIfUnowned(targetId: string): void {
-    if ([...this.scopes.values()].some((s) => s.owns(targetId))) return;
-    const w = this.watchers.get(targetId);
-    if (!w) return;
-    this.watchers.delete(targetId);
-    this.contexts.delete(targetId);
-    void w.then((sessionId) => {
-      if (!sessionId) return;
-      this.dropWatch(sessionId);
-      this.pipe.send('Target.detachFromTarget', { sessionId }).catch(() => undefined);
-    });
   }
 
   private async ensureInfo(targetId: string): Promise<void> {
@@ -396,20 +278,13 @@ export class Router {
     }
     const sessionId = m.sessionId as string;
     // 자기 탭(주 프레임)이 확장 주소로 커밋됐다: targetInfoChanged를 기다리지 않고 세션을 빼앗는다(H4).
-    // 가기 시작(frameStartedNavigating)만으로는 빼앗지 않는다: 막힌 이동일 수 있다(검증 3회차 Major-2). 그 이벤트는 주소 칸 때문에 주지 않는다
+    // 가기 시작(frameStartedNavigating)만으로는 빼앗지 않는다: 막힌 이동일 수 있다(검증 3회차 Major-2)
     const target = this.sessionTargets.get(sessionId);
     if (m.method === 'Page.frameNavigated' && target) {
       const frame = m.params?.frame as { id?: string; url?: string; parentId?: string } | undefined;
       if (frame?.id === target && !frame.parentId && isExtensionUrl(frame.url)) return this.revokeSessions(target);
     }
-    const shown = filterContextEvent(m, this.contextsForSession(sessionId));
-    if (shown) return owner.deliverEvent(shown);
-    // 주지 않은 가로챈 요청은 런처가 이어 보낸다(에이전트가 모르는 요청이 멈춘 채 남지 않게)
-    const requestId = m.params?.requestId;
-    if (m.method === 'Fetch.requestPaused' && typeof requestId === 'string') this.pipe.send('Fetch.continueRequest', { requestId }, sessionId).catch(() => undefined);
-    if (m.method === 'Fetch.authRequired' && typeof requestId === 'string') this.pipe.send('Fetch.continueWithAuth', { requestId, authChallengeResponse: { response: 'Default' } }, sessionId).catch(() => undefined);
-    // 확장 프레임에서만 멈췄다: 에이전트는 멈춘 줄 모르니(그리고 resume은 허용 밖) 런처가 이어 간다(검증 1회차 F6)
-    if (m.method === 'Debugger.paused') this.pipe.send('Debugger.resume', {}, sessionId).catch(() => undefined);
+    owner.deliverEvent(m);
   }
 
   /**
@@ -447,8 +322,6 @@ export class Router {
         const targetId = params.targetId as string;
         for (const s of this.scopes.values()) if (s.owns(targetId)) for (const c of s.connections) c.onTargetEvent(m);
         this.targetInfos.delete(targetId);
-        this.unwatchIfUnowned(targetId);
-        this.contexts.delete(targetId);
         return;
       }
       case 'Target.attachedToTarget': {

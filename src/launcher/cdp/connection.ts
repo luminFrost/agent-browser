@@ -1,10 +1,9 @@
 import type WebSocket from 'ws';
 import type { CdpMessage } from '../cdpPipe';
-import { checkContextUse, HIDDEN_CONTEXT_REASON, pinContext } from './contexts';
 import { browserLevelAction, matchesTargetFilter, sessionLevelBlockReason, type TargetFilterEntry } from './policy';
 import type { Router } from './router';
 import type { SessionScope } from './scope';
-import { blockedError, CDP_SERVER_ERROR, type ClientRequest } from './types';
+import { blockedError, type ClientRequest } from './types';
 import { isAgentNavigable } from '../../shared/url';
 
 /** 에이전트 입력 알림 번호(모든 연결에서 겹치지 않게) */
@@ -145,12 +144,6 @@ export class Connection {
     try { this.scope.onBlocked?.(req.method, reason); } catch { /* 알림 쪽 오류는 무시 */ }
   }
 
-  /** 정책으로 막되 Chromium과 같은 오류로 답한다(도구가 그 문구로 재시도를 판단한다). --log-blocked에는 남긴다 */
-  private refuseLikeChromium(req: ClientRequest, message: string): void {
-    this.sendToClient({ id: req.id, error: { code: CDP_SERVER_ERROR, message }, ...(req.sessionId ? { sessionId: req.sessionId } : {}) });
-    try { this.scope.onBlocked?.(req.method, `보이지 않는 실행 문맥(${message})`); } catch { /* 알림 쪽 오류는 무시 */ }
-  }
-
   /** 실행 중 실패(정책 거부가 아님). onBlocked로 알리지 않는다 */
   private fail(req: ClientRequest, reason: string): void {
     this.sendToClient({ id: req.id, error: blockedError(reason), ...(req.sessionId ? { sessionId: req.sessionId } : {}) });
@@ -171,15 +164,6 @@ export class Connection {
     if (this.router.ownerOf(req.sessionId as string) !== this) return this.refuse(req, '이 연결의 세션이 아니다');
     const reason = sessionLevelBlockReason(req.method, req.params);
     if (reason) return this.refuse(req, reason);
-    // 확장 숨김(F-CP-10, spec-ext-hiding): 확장 문맥·그 객체는 확장 문구로, 런처 감시 세션이 지금 보지 않는 문맥은 Chromium 문구로 거부한다
-    const contexts = this.router.contextsForSession(req.sessionId as string);
-    const refusal = checkContextUse(req.method, req.params ?? {}, contexts);
-    if (refusal?.kind === 'extension') return this.refuse(req, HIDDEN_CONTEXT_REASON);
-    if (refusal) return this.refuseLikeChromium(req, refusal.message);
-    if (req.params) req = { ...req, params: pinContext(req.method, req.params, contexts) };
-    if (req.method === 'Page.createIsolatedWorld') {
-      return this.router.forward(this, req, (m) => { if (typeof m.result?.executionContextId === 'number') contexts.allowAgentWorld(m.result.executionContextId); });
-    }
     if (req.method === 'Page.bringToFront') {
       // 앱 안의 탭 묶음은 Chromium의 탭 전환을 모른다. 그 탭을 세션의 활성 탭으로 먼저 바꿔, 사람이 보는 화면·따라 보기·패널이
       // 에이전트가 고른 탭을 가리키게 한다(chrome-devtools-mcp select_page, 카드 20261123-qa-followups Q3). 원래 명령은 그대로 넘긴다
