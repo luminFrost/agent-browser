@@ -5,7 +5,7 @@ import type { ExtensionView } from '../shared/tabState';
 /**
  * 직접 만든 확장(F-BR-12, 카드 20261128-ext-hiding, DOC-02-FS 16장 3절). 사람이 고른 압축 푼 폴더를 persist:shared에
  * 읽는다. Electron은 읽은 확장을 기억하지 않아 켤 때마다 다시 읽는다. 경로만 extensions.json에 남기고 폴더는 복사하지 않는다.
- * 확장은 사람·에이전트 탭 모두에서 돈다(RK-15). 에이전트가 확장 문맥을 쓰지 못하게 하는 것은 런처의 몫이다(F-CP-10)
+ * 확장은 같은 세션의 모든 탭에서 돈다(RK-15). 그래서 에이전트 세션이 붙어 있는 동안은 suspend로 내려 둔다(spec-ext-unload, ADR-0012 "바꿈")
  */
 
 export const EXTENSIONS_FILE_NAME = 'extensions.json';

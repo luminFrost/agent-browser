@@ -187,10 +187,15 @@ const delayedLoader = (loader: Electron.Extensions): ExtensionLoader => {
     removeExtension: (id) => { if (failRemove) throw new Error('시험: 내리기 실패'); loader.removeExtension(id); },
   };
 };
-/** 만드는 중인 에이전트 세션 수: 그동안은 마지막 세션이 끝나도 확장을 다시 읽지 않는다(spec-ext-unload) */
-let creatingSessions = 0;
+/** 만드는 중인 에이전트 세션: 그동안은 마지막 세션이 끝나도 확장을 다시 읽지 않는다(spec-ext-unload) */
+const creatingSessions = new Set<string>();
+/**
+ * 만드는 중에 런처가 거둔 세션(closeSession). 내리기가 런처의 응답 시간보다 오래 걸리면 런처는 실패로 보고 거두는데,
+ * 브라우저가 그 뒤 세션을 만들면 아무도 모르는 세션이 남아 확장이 계속 내려진다(검증 1회차)
+ */
+const cancelledSessions = new Set<string>();
 /** 마지막 에이전트 세션이 끝나면 내려 둔 확장을 다시 읽는다(U2) */
-const resumeExtensionsIfIdle = () => { if (agents.size === 0 && creatingSessions === 0) void extensions?.resume(); };
+const resumeExtensionsIfIdle = () => { if (agents.size === 0 && creatingSessions.size === 0) void extensions?.resume(); };
 /** 확장 폴더: 사람이 창에서 고른 것. 시험은 창 대신 AGENT_BROWSER_EXTENSION_DIR을 준다 */
 const pickExtensionDir = async (): Promise<string | undefined> => {
   if (process.env.AGENT_BROWSER_EXTENSION_DIR) return process.env.AGENT_BROWSER_EXTENSION_DIR;
@@ -407,19 +412,25 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       if (!human || human.win.isDestroyed()) return { type: 'error', message: '사람 창이 없다' };
       // 확장 내리기(spec-ext-unload U1·U5·U6): 세션의 첫 탭을 만들기 전에 켜진 확장을 내린다(이미 내려 있으면 0).
       // 내리지 못하면 세션을 만들지 않는다: 확장 실행 문맥이 에이전트 탭에 생기면 막을 장치가 없다
-      creatingSessions++;
+      creatingSessions.add(m.sessionId);
       try {
         const down = (await extensions?.suspend()) ?? 0;
         if (down > 0) human.toast(`에이전트 세션이 붙어 있는 동안 확장 프로그램 ${down}개를 내려 둡니다. 세션이 모두 끝나면 다시 켭니다.`);
       } catch (e) {
-        creatingSessions--;
+        creatingSessions.delete(m.sessionId);
+        cancelledSessions.delete(m.sessionId);
         const reason = e instanceof Error ? e.message : String(e);
         console.error(`[extensions] 확장을 내리지 못해 에이전트 세션을 만들지 않았다: ${reason}`);
         human?.toast(`확장 프로그램을 내리지 못해 에이전트 세션을 만들지 않았습니다: ${reason}`);
         resumeExtensionsIfIdle();
         return { type: 'error', message: `확장 프로그램을 내리지 못했다: ${reason}` };
       }
-      if (!human || human.win.isDestroyed()) { creatingSessions--; resumeExtensionsIfIdle(); return { type: 'error', message: '사람 창이 없다' }; }
+      const cancelled = cancelledSessions.delete(m.sessionId);
+      if (cancelled || !human || human.win.isDestroyed()) {
+        creatingSessions.delete(m.sessionId);
+        resumeExtensionsIfIdle();
+        return { type: 'error', message: cancelled ? '세션을 만드는 중에 런처가 거뒀다' : '사람 창이 없다' };
+      }
       if (m.label !== undefined) labels.set(m.sessionId, m.label);
       const host = human;
       // 세션마다 창을 띄우지 않고 사람 창 안에 탭 묶음을 둔다(spec-embedded-sessions, ADR-0009)
@@ -444,7 +455,7 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
         humanRightClick: (sessionId, contents, x, y) => host.sessionRightClick(sessionId, contents, x, y),
       });
       agents.set(m.sessionId, agent);
-      creatingSessions--;
+      creatingSessions.delete(m.sessionId);
       host.addSession(m.sessionId, agent.tabs);
       refreshPanel();
       const targetId = await agent.ready; // 첫 탭의 tabAdded가 sessionCreated보다 먼저 가게 한다
@@ -470,6 +481,7 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       return { type: 'done' };
     }
     case 'closeSession': {
+      if (!agents.has(m.sessionId) && creatingSessions.has(m.sessionId)) cancelledSessions.add(m.sessionId); // 내리기를 기다리는 중: 만들지 않게
       agents.get(m.sessionId)?.close();
       return { type: 'done' };
     }

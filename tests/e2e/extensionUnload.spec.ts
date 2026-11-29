@@ -34,9 +34,12 @@ async function launchWithExtension(waitLoaded = true): Promise<{ a: RunningApp; 
   return { a: app, profile };
 }
 
-/** 사람 창 알림(#toast)이 보일 때마다 그 글자를 모은다 */
+/**
+ * 사람 창 알림(#toast)을 띄울 때마다 그 글자를 모은다. 알림은 보이는 채로 글자만 바꿔 다시 띄우기도 하므로
+ * hidden 속성뿐 아니라 글자 바뀜(textContent는 늘 자식 노드를 갈아 끼운다)도 센다(검증 1회차: 두 번째 알림을 놓쳤다)
+ */
 async function recordToasts(a: RunningApp): Promise<void> {
-  await ui(a, `(() => { window.__toasts = []; const t = document.querySelector('#toast'); new MutationObserver(() => { if (!t.hidden) window.__toasts.push(t.textContent); }).observe(t, { attributes: true, attributeFilter: ['hidden'] }); })()`);
+  await ui(a, `(() => { window.__toasts = []; const t = document.querySelector('#toast'); new MutationObserver((records) => { if (!t.hidden && records.some((r) => r.type === 'childList' || r.type === 'characterData' || r.attributeName === 'hidden')) window.__toasts.push(t.textContent); }).observe(t, { attributes: true, attributeFilter: ['hidden'], childList: true, characterData: true, subtree: true }); })()`);
 }
 const toasts = (a: RunningApp) => ui(a, 'window.__toasts') as Promise<string[]>;
 
@@ -144,4 +147,19 @@ test('U6: 확장을 내리지 못하면 세션을 만들지 않고 오류로 답
   await waitFor(async () => (await toasts(a)).some((t) => t.includes('확장')), '실패 알림');
   expect((await targets(a)).filter((t) => t.type === 'page').length).toBe(pagesBefore);
   expect(await humanMark(a, '/a')).toBe('cs'); // 사람 쪽 확장은 그대로 돈다
+});
+
+test('U2-취소: 내리기를 기다리는 사이 런처가 그 세션을 거두면(closeSession) 브라우저도 세션을 만들지 않고, 확장은 다시 켜진다(검증 1회차 유령 세션)', async () => {
+  process.env.AGENT_BROWSER_EXTENSION_LOAD_DELAY_MS = '5000'; // 켤 때 읽기가 끝나야 내리기가 돈다
+  const { a } = await launchWithExtension(false);
+  const pagesBefore = (await targets(a)).filter((t) => t.type === 'page').length;
+  type Req = (m: object, expect: string) => Promise<unknown>;
+  const request = a.request.bind(a) as unknown as Req;
+  // 런처가 응답 시간을 넘겨 거두는 것과 같은 순서: 만들기를 보낸 뒤 내리기가 끝나기 전에 closeSession
+  const creating = request({ type: 'createSession', sessionId: 'ghost-1' }, 'sessionCreated').then(() => 'created', (e: unknown) => `refused: ${String(e)}`);
+  await sleep(500);
+  await request({ type: 'closeSession', sessionId: 'ghost-1' }, 'done');
+  expect(await creating).not.toBe('created');
+  await waitFor(async () => (await rows(a))[0]?.state === 'loaded', '확장이 다시 켜짐(남은 세션 없음)', 20_000);
+  expect((await targets(a)).filter((t) => t.type === 'page').length).toBe(pagesBefore);
 });
