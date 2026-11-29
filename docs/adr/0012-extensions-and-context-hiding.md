@@ -30,11 +30,12 @@
 3. **허용 기준은 감시 세션이 지금 보는 문맥이다.** 그 가운데 확장 출처가 아닌 것과, 에이전트의 `Page.createIsolatedWorld` 응답 id(감시의 생김 이벤트보다 먼저 와도 쓰게)만 넘긴다. `executionContextsCleared`로 비운다.
 4. **답을 둘로 나눈다(사람 결정 D).** 감시 세션이 확장 문맥으로 아는 id·uniqueId·이름·객체 id → `-32000 "agent-browser: 확장 프로그램의 실행 문맥은 쓸 수 없다"`. 그 밖에 보이지 않는 것 → 원본 Chromium과 같은 오류: 보통 `Cannot find context with specified id`, `DOM.resolveNode`는 `Node with given id does not belong to the document`, `Runtime.addBinding`은 `Cannot find execution context with given executionContextId`, 형식이 틀린 객체 id는 `Invalid remote object id`. 이 문구들은 E2E가 원본 Chromium의 답과 대조한다(`extensionHiding.spec` H2b). 둘 다 `--log-blocked`에 남는다.
 5. **확장 주소가 실린 그 밖의 이벤트(Network·Page frame* 등)는 주지 않는다**(F3). 그렇게 주지 않은 `Fetch.requestPaused`·`authRequired`는 런처가 이어 보낸다. 확장 프레임만 있는 `Debugger.paused`는 주지 않고 런처가 `Debugger.resume`한다(F6). `Runtime.releaseObject`는 코드를 돌리지도 값을 읽지도 않으므로 모르는 문맥이면 Chromium에 넘긴다(확장 문맥이면 거부). Playwright가 이동 뒤 지난 객체를 놓는다(compatExtended에서 발견).
+6. **켤 때 확장 읽기는 최대 3초 기다린다**(2026-11-29 사람 결정, 검증 1회차 F5·3회차). 보통 확장은 첫 내 탭에서 돌고(E2), 느린 확장이 있어도 앱 시작(런처 ready 30초)이 막히지 않는다. 3초를 넘긴 확장은 읽기가 끝난 뒤 연 페이지부터 돈다(`EXTENSION_START_WAIT_MS`).
 - **확인한 것(이 Mac, Electron 45, E2E):** 런처가 `waitForDebuggerOnStart: false`로 자식에 함께 붙어도 에이전트의 `waitForDebuggerOnStart: true`·`runIfWaitingForDebugger`가 그대로 돈다. Electron의 `chrome.tabs.update`는 `{url}`에 성공으로 답하지만 탭을 옮기지 않았다(웹 주소도). 에이전트의 이동·팝업은 탭의 이동 막기에 걸린다(ADR-0006). 그래서 A는 지금 알려진 발동 길이 없고, 막기는 두 겹째 장치다(시험은 런처가 원본 CDP로 탭을 옮겨 본다). 자식 iframe 대상은 `Target.getTargets`에 나오지 않는다.
 
 ## 결과
 - 확장이 바꾼 DOM은 에이전트 페이지에도 보인다. 확장 코드가 에이전트 탭에서 하는 일(페이지 읽기 등)은 막지 않는다(RK-15 수용: 사람이 직접 만든 확장만이라는 전제).
 - 세션 탭마다 런처 CDP 세션이 하나씩 더 붙는다(Runtime 이벤트를 받는 비용).
-- 다른 프로세스 웹 iframe(OOPIF)·worker 대상은 런처가 따로 붙지 않는다. 그 문맥은 에이전트 세션에 온 것만 안다. 그래서 에이전트가 그 대상에서 Runtime을 켜지 않고 문맥 id나 객체 id를 쓰면 모르는 문맥으로 거부된다. Playwright·puppeteer는 Runtime을 켜므로 영향이 없다.
+- (바뀜, 재설계 2항) ~~다른 프로세스 웹 iframe(OOPIF)·worker 대상은 런처가 따로 붙지 않는다~~ → 런처 감시 세션이 autoAttach로 자식 대상에도 붙는다. 그래서 에이전트가 그 대상에서 Runtime을 켜지 않아도 감시 세션이 본 문맥을 쓸 수 있다.
 - `DOM.resolveNode`·`Runtime.addBinding`은 uniqueContextId를 받지 않아 숫자 id 그대로 넘긴다. 프로세스가 바뀌는 순간에 지난 id로 보낸 명령이 새 확장 문맥에 닿는 틈은 남는다. 다만 얻는 것은 확장 세계의 객체 id(이후 명령은 감시 세션이 숨긴 문맥으로 기록해 거부)나 바인딩 노출(호출 이벤트는 걸러짐)뿐이다.
 - macOS에서 실제 확장 폴더 추가는 회사 PC 확인표 0.4.0으로 본다.
