@@ -178,6 +178,46 @@
       "cause": "정보 부족",
       "text": "OS 기능(알림·Dock·권한)을 쓰는 작업은 계획 때 Electron breaking-changes에서 그 API의 서명·권한 조건을 확인하고 완료 기준에 대체 신호를 넣는다(Electron 42+ macOS 알림은 서명된 앱만)",
       "status": "proposed"
+    },
+    {
+      "id": "I-019",
+      "created": "2026-11-29T19:55:26.685+09:00",
+      "task": "20261129-ext-unload",
+      "scope": "framework",
+      "cause": "setting",
+      "text": "승인된 시험 삭제를 규칙 검사(D-NO-TEST-DELETE)가 위반으로 세지 않게, 사람이 승인한 지울 시험 목록을 검사가 읽는 자리(목표 문서의 정해진 절·이벤트의 승인 항목)에 파일 이름으로 남기는 형식을 정한다(승인 단계는 그대로)",
+      "status": "approved",
+      "decided": "2026-11-29T19:56:25.271+09:00"
+    },
+    {
+      "id": "I-020",
+      "created": "2026-11-29T19:55:26.796+09:00",
+      "task": "20261129-ext-unload",
+      "scope": "project",
+      "cause": "process",
+      "text": "방식을 바꾼 작업의 기록 기준(예: U10)은 검증에 넘기기 전에 옛 방식 핵심어로 README·ADR·spec 전체를 찾아 '남은 곳·고친 곳' 대조표를 수행 보고에 붙인다(지적받은 한 곳만 고쳐 다시 넘기지 않는다)",
+      "status": "done",
+      "decided": "2026-11-29T19:56:25.737+09:00"
+    },
+    {
+      "id": "I-021",
+      "created": "2026-11-29T19:55:26.906+09:00",
+      "task": "20261129-ext-unload",
+      "scope": "project",
+      "cause": "impl",
+      "text": "'한 번만'을 요구하는 기준(알림 등)의 시험은 상태 변화가 아니라 발생 횟수를 세고, 둘째 발생을 잡는지 일부러 깨뜨려 확인한다",
+      "status": "done",
+      "decided": "2026-11-29T19:56:25.854+09:00"
+    },
+    {
+      "id": "I-022",
+      "created": "2026-11-29T19:55:27.019+09:00",
+      "task": "20261129-ext-unload",
+      "scope": "framework",
+      "cause": "setting",
+      "text": "aif 기록의 '목표 문서'가 docs/spec.md로 고정되어 작업별 목표 문서(plan 게이트 증거, 예: docs/spec-ext-unload.md)를 가리키지 못한다. plan 게이트 --evidence 경로를 목표 문서로 쓴다",
+      "status": "approved",
+      "decided": "2026-11-29T19:56:25.613+09:00"
     }
   ]
 }
