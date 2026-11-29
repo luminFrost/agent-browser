@@ -1,5 +1,5 @@
 # Progress
-갱신: 2026-11-29 · 작업 20261128-ext-hiding (규모 L, 검증 엄격) · 단계: 수행 끝 → 검증 전
+갱신: 2026-11-29 · 작업 20261128-ext-hiding (규모 L, 검증 엄격) · 단계: 검증 5회 FAIL — 사람 결정 대기
 덮어쓴다. 기록이 아니라 현재 상태다.
 
 ## 지금 상태
@@ -17,11 +17,9 @@
 - 런처(waitForDebuggerOnStart 끔)와 에이전트(켬)가 같은 자식에 함께 붙어도 에이전트의 runIfWaitingForDebugger로 풀린다(확인 필요 1·2 해소, H5)
 - Playwright는 이동 뒤 지난 객체를 놓는다(`Runtime.releaseObject`) → 모르는 문맥이면 Chromium에 넘김(compatExtended에서 발견)
 - 이 Mac에서는 compatExtended 2건도 통과(Linux에서 main도 실패하던 4건, RK-23과 다름). cli S2는 한 번 흔들림(다시 돌리면 통과)
-- F1은 이 Mac에서 UI가 이미 포커스를 받아 코드 변경 없이 시험만 더했다. F3 E2E는 X3의 거르기가 들어간 뒤에 써서 실패를 보지 못했다(라우터 단위 시험이 같은 것을 본다)
-
-## 다음 할 일
-- 새 세션에서 `/aif-verify`(code-review + 새 reviewer, 정본 `docs/spec-ext-hiding.md`)
-- 사람: 설계 문서 사본을 원본에 반영, 확인표 0.4.0(마지막 작업)에서 macOS 실제 확장 폴더 추가
+- F1은 이 Mac에서 UI가 이미 포커스를 받아 코드 변경 없이 시험만 더했다. F3 E2E는 X3의 거르기가 들어간 뒤에 써서 실패를 보지 못했다(라우터 단위 시험이 같## 다음 할 일
+- 사람 결정: 검증 5회차(마지막 1회)도 FAIL(`docs/verify/20261128-ext-hiding.md` 5회차). 선택지: ① 확장 내리기(에이전트 세션 동안, /aif-plan 다시) ② 남은 3건(tab 앞 감시 순서, blob·filesystem 출처 판정, 스택 깊이)만 한 번 더 ③ v0.4에서 확장 빼기
+- 사람: 설계 문서 사본을 원본에 반영, 확인표 0.4.0에서 macOS 실제 확장
 
 ## 막힌 것 · 결정 필요
-- 없음
+- 위 사람 결정(설계 문제로 분류)
