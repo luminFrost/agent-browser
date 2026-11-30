@@ -1,20 +1,23 @@
 // aif 기록 계산(작업 20261130-aif-record-fixes): 완료 기준 세기, 그만둔 작업의 시간 자르기, AI 시간 짝짓기.
 // 임시 폴더에 가짜 프로젝트를 만들고 이 저장소의 aif.mjs로 기록을 만든 뒤 장부(ledger.csv)·분석(analysis.json) 값을 본다.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
 const ROOT = resolve(__dirname, '..');
 const AIF = join(ROOT, '.aif', 'framework', 'bin', 'aif.mjs');
 
 interface Ev { ts: string; type: string; session_id?: string | null; data?: Record<string, unknown> }
 const at = (hhmm: string) => `2026-11-20T${hhmm}:00.000+09:00`;
+const made: string[] = [];
+afterAll(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 
 /** 가짜 프로젝트에 작업 하나를 만들고 기록을 만든다. 장부 행과 분석 결과를 돌려준다 */
 function record(card: string, events: Ev[], extra: string[] = []): { row: Record<string, string>; analysis: { efficiency: { active_minutes: number; total_minutes: number; ai_minutes: number; phases: { phase: string; wall_minutes: number }[] } } } {
   const dir = mkdtempSync(join(tmpdir(), 'aif-rec-'));
+  made.push(dir);
   mkdirSync(join(dir, '.aif'), { recursive: true });
   copyFileSync(join(ROOT, '.aif', 'config.yaml'), join(dir, '.aif', 'config.yaml'));
   symlinkSync(join(ROOT, '.aif', 'framework'), join(dir, '.aif', 'framework'));
@@ -53,6 +56,11 @@ describe('완료 기준 세기', () => {
     expect(criteria('# 카드\n\n## 완료 기준 (문서 제외)\n- [ ] 1\n- [ ] 2\n')).toBe(2);
     expect(criteria('# 카드\n\n## Acceptance criteria (do not skip)\n- [ ] 1\n### 로그인하지 않은 경우\n- [ ] 2\n')).toBe(2);
   });
+  it('"아닌·아님·아니다"·비목표·out-of-scope·not in scope 같은 표현의 절은 기준으로 세지 않는다', () => {
+    for (const h of ['요구사항이 아닌 것', '기준이 아닌 항목', '완료 기준은 아니다', '요구사항 아님', '인수 사례 아님', 'Requirements (non-goals)', 'Out-of-scope requirements', 'Acceptance criteria — not in scope']) {
+      expect(criteria(`# 카드\n\n## 완료 기준\n- [ ] 진짜\n\n## ${h}\n- [ ] 가짜\n| R9 | 가짜 |\n`), h).toBe(1);
+    }
+  });
   it('검증 결과 표에 같은 번호(R1)가 다시 나와도 한 번만 센다', () => {
     expect(criteria('# 카드\n\n## 요구사항과 인수 사례\n| # | x |\n|---|---|\n| R1 | a |\n| R2 | a |\n### 검증\n| R1 | PASS |\n')).toBe(2);
   });
@@ -63,6 +71,9 @@ describe('완료 기준 세기', () => {
     expect(criteria('# 카드\n\n## 완료 기준\n- [ ] 1\n```md\n# 설치\n- [ ] 예시\n| R9 | 예시 |\n```\n- [ ] 2\n')).toBe(2);
     expect(criteria('# 카드\n\n## 완료 기준\n- [ ] 1\n~~~\n```\n- [ ] 예시\n~~~\n- [ ] 2\n````\n```\n## 가짜\n````\n- [ ] 3\n')).toBe(3);
     expect(criteria('# 카드\n\n## 범위\n```\n완료 기준:\n- [ ] 예시\n```\n- [ ] 범위 항목\n')).toBe(0);
+  });
+  it('한 줄 안의 ```코드```는 코드 블록 시작이 아니다', () => {
+    expect(criteria('# 카드\n\n## 완료 기준\n```npm test``` 로 확인\n- [ ] 1\n- [ ] 2\n')).toBe(2);
   });
 });
 
@@ -86,6 +97,28 @@ describe('그만둔 작업과 AI 시간', () => {
     evs.push({ ts: at('10:11'), type: 'turn', session_id: 'B' });
     const { analysis } = record('# 카드\n', evs);
     expect(analysis.efficiency.ai_minutes).toBe(4);
+  });
+  it('턴 없이 끊긴 프롬프트는 같은 세션의 다음 프롬프트에서 끝난다(AI 시간을 두 번 세지 않는다)', () => {
+    const evs: Ev[] = [{ ts: at('10:00'), type: 'prompt', session_id: 'A', data: { text: '끊김' } }];
+    for (let m = 1; m <= 10; m++) evs.push({ ts: at(`10:${String(m).padStart(2, '0')}`), type: 'tool', session_id: 'A' });
+    evs.push({ ts: at('10:02'), type: 'prompt', session_id: 'A', data: { text: '다시' } }, { ts: at('10:10'), type: 'turn', session_id: 'A' });
+    const { analysis } = record('# 카드\n', evs);
+    expect(analysis.efficiency.ai_minutes).toBe(10);
+  });
+  it('정상으로 닫은 작업에서 턴이 없는 마지막 프롬프트는 마지막 활동까지 AI 시간이다', () => {
+    const evs: Ev[] = [{ ts: at('10:05'), type: 'prompt', session_id: 'A', data: { text: 'x' } }];
+    for (let m = 6; m <= 15; m++) evs.push({ ts: at(`10:${String(m).padStart(2, '0')}`), type: 'tool', session_id: 'A' });
+    const { analysis } = record('# 카드\n', evs);
+    expect(analysis.efficiency.ai_minutes).toBe(10);
+  });
+  it('사람 대기 시간도 같은 세션의 다음 프롬프트까지다', () => {
+    const evs: Ev[] = [
+      { ts: at('10:01'), type: 'prompt', session_id: 'A', data: { text: 'a' } }, { ts: at('10:05'), type: 'turn', session_id: 'A' },
+      { ts: at('10:06'), type: 'prompt', session_id: 'B', data: { text: 'b' } }, { ts: at('10:07'), type: 'turn', session_id: 'B' },
+      { ts: at('10:40'), type: 'prompt', session_id: 'A', data: { text: 'a2' } }, { ts: at('10:41'), type: 'turn', session_id: 'A' },
+    ];
+    const { analysis } = record('# 카드\n', evs);
+    expect((analysis.efficiency as unknown as { wait_minutes: number }).wait_minutes).toBe(35); // A: 10:05→10:40. B의 마지막 턴 뒤엔 프롬프트가 없다
   });
   it('그만둘 때 턴 기록이 없으면 그 프롬프트의 AI 시간은 그만둔 시각까지다', () => {
     const evs: Ev[] = [{ ts: at('10:05'), type: 'prompt', session_id: 'A', data: { text: 'x' } }];
