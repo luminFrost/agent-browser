@@ -217,11 +217,11 @@ const SECRET = [
 const redact = (s) => (typeof s === 'string' ? SECRET.reduce((a, [re, r]) => a.replace(re, r), s) : s);
 const clip = (s, n) => (typeof s === 'string' ? (s.length > n ? s.slice(0, n) + '…' : s) : s);
 
-function appendEvent(type, data = {}, hook = {}, taskOverride) {
+function appendEvent(type, data = {}, hook = {}, taskOverride, ts) {
   const cur = current();
   const task = taskOverride || (cur && !cur.closed && cur.task) || '_none';
   const ev = {
-    ts: isoNow(), task,
+    ts: ts || isoNow(), task,
     route: (cur && cur.task === task && cur.route) || null,
     phase: (cur && cur.task === task && cur.phase) || 'none',
     type,
@@ -345,7 +345,7 @@ function activeMinutesOf(id) {
   const all = readEvents(id);
   const bg = backgroundSessions(all);
   let sum = 0, prev = null;
-  for (const e of all) { if (bg.has(e.session_id)) continue; const t = ms(e.ts); if (prev !== null && t - prev <= 5 * 6e4) sum += t - prev; prev = t; }
+  for (const e of all) { if (bg.has(e.session_id) || e.type === 'usage') continue; const t = ms(e.ts); if (prev !== null && t - prev <= 5 * 6e4) sum += t - prev; prev = t; }
   return Math.round(sum / 6e4);
 }
 function budgetLine(cur) {
@@ -401,17 +401,16 @@ function cmdTask(args) {
   }
   if (sub === 'abandon') {
     // 그만둔 작업 닫기: aif task abandon <ID> [--by <이어 받은 작업 ID>] [--reason "<이유>"] [--at <그만둔 시각 ISO>]. 지금 작업이 아니어도 된다(20261130-aif-record-fixes)
-    const id = rest.find((x) => !x.startsWith('--'));
-    const flagOf = (k) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : null; };
+    const valued = new Set(['--by', '--reason', '--at']);
+    const id = rest.find((x, i) => !x.startsWith('--') && !valued.has(rest[i - 1]));
     if (!id || !exists(path.join(taskDir(id), 'events.jsonl'))) throw new Error(`작업 기록이 없습니다: ${id || '(ID 없음)'}`);
     if (readEvents(id).some((e) => e.type === 'task.end')) throw new Error(`이미 닫힌 작업입니다: ${id}`);
-    const at = flagOf('--at');
+    const at = flag('at');
     if (at && Number.isNaN(Date.parse(at))) throw new Error(`--at 시각을 읽지 못했습니다: ${at}`);
-    const keep = process.env.AIF_NOW;
-    if (at) process.env.AIF_NOW = at; // 기록은 실제로 그만둔 때로 남긴다
-    try { appendEvent('task.end', { abandoned: true, superseded_by: flagOf('--by'), reason: flagOf('--reason') }, {}, id); }
-    finally { if (keep === undefined) delete process.env.AIF_NOW; else process.env.AIF_NOW = keep; }
-    if (cur && cur.task === id && !cur.closed) setCurrent({ ...cur, closed: true, ended: isoNow() });
+    // 기록은 실제로 그만둔 때로 남긴다
+    const endTs = at ? isoNow(new Date(at)) : isoNow();
+    appendEvent('task.end', { abandoned: true, superseded_by: flag('by'), reason: flag('reason') }, {}, id, endTs);
+    if (cur && cur.task === id && !cur.closed) setCurrent({ ...cur, closed: true, ended: endTs });
     console.log(`${id}을(를) 그만둠으로 닫았습니다.`);
     cmdClose([id]);
     return;
@@ -642,10 +641,10 @@ function taskGoalDoc(id, route, cfg) {
 function criteriaCount(id, route, cfg) {
   const f = P(taskGoalDoc(id, route, cfg));
   const t = readText(f);
-  const m = t.split(/\n(?=#+\s|완료 기준\s*:)/).find((s) => /완료 기준|인수 사례|요구사항|Acceptance/i.test(s.split('\n')[0]));
-  if (!m) return 0;
-  // 체크박스 줄, 또는 표의 "| R1 |" 같은 요구사항 줄
-  return (m.match(/^\s*- \[[ xX]\]/gm) || []).length + (m.match(/^\|\s*[A-Z]{1,3}\d+[a-z]?\s*\|/gm) || []).length;
+  // 체크박스 줄, 또는 표의 "| R1 |"·"| U1 |" 같은 요구사항 줄. 맞는 절이 여럿이면(머리 절 안의 "완료 기준:" 줄 등) 가장 많은 것
+  const count = (m) => (m.match(/^\s*- \[[ xX]\]/gm) || []).length + (m.match(/^\|\s*[A-Z]{1,3}\d+[a-z]?\s*\|/gm) || []).length;
+  const parts = t.split(/\n(?=#+\s|완료 기준\s*:)/).filter((s) => /완료 기준|인수 사례|요구사항|Acceptance/i.test(s.split('\n')[0]));
+  return parts.length ? Math.max(...parts.map(count)) : 0;
 }
 
 function deriveActivities(events, judg, cfg) {
@@ -901,9 +900,10 @@ function cmdAnalyze(args, { quiet = false } = {}) {
   const corrections = acts.filter((a) => a.name === 'correction');
   const phases = [];
   const phaseEvs = events.filter((e) => e.type === 'phase');
-  const lastTs = ms(events[events.length - 1].ts);
+  const timed = events.filter((e) => e.type !== 'usage'); // 토큰 기록 줄은 수집한 때의 시각이라 시간 계산에서 뺀다
+  const lastTs = ms(timed[timed.length - 1].ts);
   // 실작업 시간: 이벤트 사이 간격 중 5분 이하만 더한다 (자리 비움·절전 제외)
-  const activeMin = (a, b) => { let sum = 0; let prev = null; for (const e of events) { const t = ms(e.ts); if (t < a || t > b) continue; if (prev !== null && t - prev <= 5 * 6e4) sum += t - prev; prev = t; } return Math.round(sum / 6e4 * 10) / 10; };
+  const activeMin = (a, b) => { let sum = 0; let prev = null; for (const e of timed) { const t = ms(e.ts); if (t < a || t > b) continue; if (prev !== null && t - prev <= 5 * 6e4) sum += t - prev; prev = t; } return Math.round(sum / 6e4 * 10) / 10; };
   const phaseAgg = {};
   phaseEvs.forEach((e, k) => {
     const end = k + 1 < phaseEvs.length ? ms(phaseEvs[k + 1].ts) : lastTs;
@@ -926,7 +926,7 @@ function cmdAnalyze(args, { quiet = false } = {}) {
   const tokens = usage.input + usage.output + usage.cache_write;
   const verifyGates = events.filter((e) => e.type === 'gate' && e.data.phase === 'verify');
   const limits = cfg.limits || {};
-  const totalMin = Math.round((lastTs - ms(events[0].ts)) / 6e4);
+  const totalMin = Math.round((lastTs - ms(timed[0].ts)) / 6e4);
   const eff = {
     human_prompts: humanPrompts.length,
     corrections: judg ? corrections.length : null,
@@ -1368,7 +1368,7 @@ function cmdStats(args, { quiet = false } = {}) {
   const ledger = readLedger();
   const table = (rows, label) => [`| ${label} | 실작업 | 토큰 (캐시 읽기 제외) | 캐시 읽기 | 세션 | 사람 메시지 | 끝낸 작업 |`, '|---|---|---|---|---|---|---|', ...rows.map((r) => `| ${r.key} | ${durText(r.active_min)} | ${num(r.tokens)} | ${num(r.cache_read)} | ${r.sessions} | ${r.prompts} | ${r.tasks_done} |`)].join('\n');
   const bySize = {};
-  for (const r of ledger.filter((x) => x.end)) { const s = r.size || '-'; (bySize[s] = bySize[s] || []).push(r); }
+  for (const r of ledger.filter((x) => x.end && !/^그만둠/.test(x.status || ''))) { const s = r.size || '-'; (bySize[s] = bySize[s] || []).push(r); }
   const med = (xs) => { const v = xs.filter((x) => x !== null && x !== undefined && x !== '').map(Number).filter((x) => !isNaN(x)).sort((a, b) => a - b); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
   const sizeRows = Object.entries(bySize).map(([s, rs]) => `| ${s} | ${rs.length} | ${durText(med(rs.map((r) => r.active_min)))} | ${med(rs.map((r) => r.budget_ratio)) ?? '-'} | ${num(med(rs.map((r) => r.tokens_total)))} | ${med(rs.map((r) => r.verify_fails)) ?? '-'} | ${med(rs.map((r) => r.human_prompts)) ?? '-'} |`);
   const md = `# 사용 통계\n\n자동 생성 (${isoNow().slice(0, 16).replace('T', ' ')}). \`aif close\`·\`aif stats\`가 다시 쓴다.\n\n- 실작업: 이벤트 사이 간격 중 5분 이하만 더한 시간 (자리 비움 제외). 작업 밖 세션은 포함되지 않는다.\n- 토큰: 세션 기록 전체(작업 밖 세션 포함). 같은 요청은 마지막 줄 값.\n\n## 규모별 (끝낸 작업, 중앙값)\n| 규모 | 작업 수 | 실작업 | 기대 대비 | 토큰 | 검증 FAIL | 사람 메시지 |\n|---|---|---|---|---|---|---|\n${sizeRows.join('\n') || '| - | 0 | - | - | - | - | - |'}\n\n## 월별\n${table(monthly, '월')}\n\n## 주별 (월요일 시작, 최근 12주)\n${table(weekly, '주 시작일')}\n\n## 일별 (최근 31일)\n${table(daily, '날짜')}\n\n## 작업 목록\n| 작업 | 규모 | 시작 | 완료 | 실작업 | 기대 대비 | 토큰 | 검증(FAIL) | 판정 (규칙·효율·완성도) |\n|---|---|---|---|---|---|---|---|---|\n${ledger.map((r) => `| [${r.title || r.id}](tasks/${r.id}.md) | ${r.size || '-'} | ${fmtTs(r.start)} | ${r.end ? fmtTs(r.end) : r.status} | ${durText(Number(r.active_min))} | ${r.budget_ratio ?? '-'} | ${num(r.tokens_total)} | ${r.verify_rounds}(${r.verify_fails}) | ${r.verdict_rules}·${r.verdict_eff}·${r.verdict_quality} |`).join('\n')}\n`;
