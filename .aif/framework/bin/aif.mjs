@@ -341,11 +341,13 @@ function budgetOf(size, cfg = config()) {
   return { minutes: b.minutes !== undefined ? b.minutes : def.minutes || null, tokens: b.tokens !== undefined ? b.tokens : def.tokens || null };
 }
 // 진행 중 작업의 실작업 시간(이벤트 간격 5분 이하 합). 백그라운드 세션은 뺀다
+/** 실작업·시간 계산에 쓰는 이벤트인가: 토큰 기록(usage) 줄은 수집한 때의 시각이라 뺀다. 백그라운드 세션은 부르는 쪽이 뺀다 */
+const isActivity = (e) => e.type !== 'usage';
 function activeMinutesOf(id) {
   const all = readEvents(id);
   const bg = backgroundSessions(all);
   let sum = 0, prev = null;
-  for (const e of all) { if (bg.has(e.session_id) || e.type === 'usage') continue; const t = ms(e.ts); if (prev !== null && t - prev <= 5 * 6e4) sum += t - prev; prev = t; }
+  for (const e of all) { if (bg.has(e.session_id) || !isActivity(e)) continue; const t = ms(e.ts); if (prev !== null && t - prev <= 5 * 6e4) sum += t - prev; prev = t; }
   return Math.round(sum / 6e4);
 }
 function budgetLine(cur) {
@@ -641,10 +643,11 @@ function taskGoalDoc(id, route, cfg) {
 function criteriaCount(id, route, cfg) {
   const f = P(taskGoalDoc(id, route, cfg));
   const t = readText(f);
-  // 체크박스 줄, 또는 표의 "| R1 |"·"| U1 |" 같은 요구사항 줄. 맞는 절이 여럿이면(머리 절 안의 "완료 기준:" 줄 등) 가장 많은 것
+  // 체크박스 줄, 또는 표의 "| R1 |"·"| U1 |" 같은 요구사항 줄. 절은 #·## 머리나 "완료 기준:" 줄에서 나누고(### 하위 절은 위 절에 든다),
+  // 이름이 맞는 절을 모두 더한다(나눈 절은 겹치지 않는다)
   const count = (m) => (m.match(/^\s*- \[[ xX]\]/gm) || []).length + (m.match(/^\|\s*[A-Z]{1,3}\d+[a-z]?\s*\|/gm) || []).length;
-  const parts = t.split(/\n(?=#+\s|완료 기준\s*:)/).filter((s) => /완료 기준|인수 사례|요구사항|Acceptance/i.test(s.split('\n')[0]));
-  return parts.length ? Math.max(...parts.map(count)) : 0;
+  const parts = t.split(/\n(?=#{1,2}\s|완료 기준\s*:)/).filter((s) => /완료 기준|인수 사례|요구사항|Acceptance/i.test(s.split('\n')[0]));
+  return parts.reduce((s, m) => s + count(m), 0);
 }
 
 function deriveActivities(events, judg, cfg) {
@@ -900,7 +903,11 @@ function cmdAnalyze(args, { quiet = false } = {}) {
   const corrections = acts.filter((a) => a.name === 'correction');
   const phases = [];
   const phaseEvs = events.filter((e) => e.type === 'phase');
-  const timed = events.filter((e) => e.type !== 'usage'); // 토큰 기록 줄은 수집한 때의 시각이라 시간 계산에서 뺀다
+  const endEv = [...allEvents].reverse().find((e) => e.type === 'task.end');
+  // 그만둔 작업은 그만둔 시각(task.end)에서 자른다: 그 뒤에 남은 이벤트는 이 작업의 시간이 아니다
+  const cutAt = endEv && endEv.data && endEv.data.abandoned ? ms(endEv.ts) : Infinity;
+  let timed = events.filter((e) => isActivity(e) && ms(e.ts) <= cutAt);
+  if (!timed.length) timed = events.length ? events : allEvents; // 활동 이벤트가 하나도 없으면 있는 것으로라도 계산한다
   const lastTs = ms(timed[timed.length - 1].ts);
   // 실작업 시간: 이벤트 사이 간격 중 5분 이하만 더한다 (자리 비움·절전 제외)
   const activeMin = (a, b) => { let sum = 0; let prev = null; for (const e of timed) { const t = ms(e.ts); if (t < a || t > b) continue; if (prev !== null && t - prev <= 5 * 6e4) sum += t - prev; prev = t; } return Math.round(sum / 6e4 * 10) / 10; };
@@ -1333,8 +1340,10 @@ function collectDaily() {
     for (const e of evs) {
       if (bg.has(e.session_id)) continue;
       const t = ms(e.ts);
-      if (prev !== null && t - prev <= 5 * 6e4) get(dayKey(t)).active_min += (t - prev) / 6e4;
-      prev = t;
+      if (isActivity(e)) {
+        if (prev !== null && t - prev <= 5 * 6e4) get(dayKey(t)).active_min += (t - prev) / 6e4;
+        prev = t;
+      }
       if (e.type === 'prompt' && !/^\s*<task-notification>/.test(e.data.text || '') && !/^Below is a conversation/.test(e.data.text || '')) get(dayKey(t)).prompts++;
       if (e.type === 'task.end' && !(e.data && e.data.abandoned)) get(dayKey(t)).tasks_done++;
     }
