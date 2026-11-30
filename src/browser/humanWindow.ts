@@ -39,6 +39,8 @@ export type Shown = ({ view: 'human'; contentsId?: number } | { view: 'session';
   windowFocused: boolean;
   /** 화면에 없는 탭이 포커스를 받은 횟수(E3 진단용) */
   offscreenFocusCount: number;
+  /** 창이 앞에 없어 포커스 되돌림을 미뤄 둔 중이다(E3 진단용, ADR-0009 3-1) */
+  restorePending: boolean;
 };
 
 export interface HumanWindow {
@@ -55,6 +57,8 @@ export interface HumanWindow {
   /** 세션의 탭 상태가 바뀌었다. 그 세션을 보는 중이면 머리를 다시 그린다(E2) */
   sessionChanged(sessionId: string): void;
   shown(): Shown;
+  /** 시험용: 사람 창이 OS에서 앞에 있는지를 정해 둔다(undefined면 실제 값). true로 바꾸면 창이 앞으로 온 것처럼 focus 이벤트를 낸다(작업 20261130-embedded-reverify) */
+  testWindowFocus(focused: boolean | undefined): void;
   /** 탭의 위아래 순서와 비켜 둔 세션 탭의 자리를 다시 정한다(탭 배치가 바뀐 뒤 부른다) */
   restack(): void;
   /** 이 세션에 사람이 볼 일이 생겼다(승인 요청). 따라 보기가 켜져 있으면 보인다 */
@@ -206,6 +210,9 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   /** 창이 앞에 없을 때 미뤄 둔 되돌림. 사람이 이 창으로 돌아오면 한다 */
   let restorePending = false;
   let restoreScheduled = false;
+  /** 시험용 창 포커스 값(testWindowFocus). 정하지 않았으면 실제 OS 값 */
+  let focusOverride: boolean | undefined;
+  const windowFocused = () => focusOverride ?? win.isFocused();
   /** 화면에 없는 탭이 포커스를 받은 횟수(E3 진단용: 시험이 그 상황이 실제로 일어났는지 본다) */
   let offscreenFocusCount = 0;
   /** 포커스가 창 UI도, 화면에 보이는 탭도 아닌 곳에 있다 */
@@ -213,7 +220,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     focusedContentsId !== undefined && focusedContentsId !== win.webContents.id && focusedContentsId !== currentShownView()?.webContents.id;
   const restoreFocus = () => {
     // webContents.focus()는 macOS·Linux에서 창까지 앞으로 끌어온다. 사람이 다른 앱을 쓰는 중이면 그 입력을 빼앗으므로 미룬다
-    if (!win.isFocused()) { restorePending = true; return; }
+    if (!windowFocused()) { restorePending = true; return; }
     restorePending = false;
     if (restoreScheduled) return; // 같은 틱에 여러 번 불려도 한 번만
     restoreScheduled = true;
@@ -667,10 +674,14 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       // 되돌림을 미뤄 둔 동안은 사람이 돌아왔을 때 키 입력이 갈 곳을 보인다
       const effective = restorePending && needsRestore() ? restoreTarget().id : focusedContentsId;
       const focusedUi = effective === win.webContents.id;
-      if (viewing === null) return { view: 'human', contentsId: tabs.shownContentsId(), exposed, content, focusedContentsId: effective, focusedUi, windowFocused: win.isFocused(), offscreenFocusCount };
-      return { view: 'session', sessionId: viewing, contentsId: sessions.get(viewing)?.shownContentsId(), exposed, content, focusedContentsId: effective, focusedUi, windowFocused: win.isFocused(), offscreenFocusCount };
+      if (viewing === null) return { view: 'human', contentsId: tabs.shownContentsId(), exposed, content, focusedContentsId: effective, focusedUi, windowFocused: windowFocused(), offscreenFocusCount, restorePending };
+      return { view: 'session', sessionId: viewing, contentsId: sessions.get(viewing)?.shownContentsId(), exposed, content, focusedContentsId: effective, focusedUi, windowFocused: windowFocused(), offscreenFocusCount, restorePending };
     },
     restack,
+    testWindowFocus: (focused) => {
+      focusOverride = focused;
+      if (focused && !win.isDestroyed()) win.emit('focus'); // 사람이 창으로 돌아온 것처럼: 실제 focus 처리 길을 그대로 탄다
+    },
     tabFocused,
     sessionRightClick,
     showExtensions,

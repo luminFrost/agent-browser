@@ -85,9 +85,9 @@ const shownTab = (): BrowserReply => {
   const s = human.shown();
   const focused = s.focusedContentsId;
   const focusedSession = focused === undefined ? null : [...agents.values()].find((a) => a.contentsIds.has(focused))?.sessionId ?? null;
-  if (s.view === 'human') return { type: 'shownTab', view: 'human', humanTabShown: s.contentsId !== undefined, exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount };
+  if (s.view === 'human') return { type: 'shownTab', view: 'human', humanTabShown: s.contentsId !== undefined, exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount, restorePending: s.restorePending };
   const targetId = s.contentsId === undefined ? undefined : agents.get(s.sessionId)?.targetIds.get(s.contentsId);
-  return { type: 'shownTab', view: 'session', sessionId: s.sessionId, ...(targetId ? { targetId } : {}), exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount };
+  return { type: 'shownTab', view: 'session', sessionId: s.sessionId, ...(targetId ? { targetId } : {}), exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount, restorePending: s.restorePending };
 };
 
 /** 사람 창의 지켜보기 패널에 세션과 탭 URL을 보인다(R11) */
@@ -328,6 +328,12 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       return { type: 'sessions', sessionIds: [...agents.keys()] };
     case 'shownTab':
       return shownTab();
+    case 'testWindowFocus':
+      // 시험에서만 쓴다: 켜는 환경 변수가 없으면 거절한다(사람이 쓰는 앱에서 포커스 판단을 바꿀 수 없게)
+      if (process.env.AGENT_BROWSER_TEST_FOCUS_OVERRIDE !== '1') return { type: 'error', message: 'testWindowFocus는 시험 전용이다' };
+      if (!human) return { type: 'error', message: '사람 창이 없다' };
+      human.testWindowFocus(m.focused);
+      return { type: 'done' };
     case 'attention':
       return { type: 'attention', badge, notices, bounces, noticeFailures };
     case 'menu': {

@@ -5,6 +5,9 @@ import { launch, createSession, humanUi, evaluate, shown, targets, waitFor, sess
 import { startTestServer, type TestServer } from '../fixtures/server';
 import type { RunningApp } from '../../src/launcher/app';
 
+// 시험용 스위치(testWindowFocus)를 이 파일의 앱에서 쓸 수 있게 한다(작업 20261130-embedded-reverify, 사람 결정)
+process.env.AGENT_BROWSER_TEST_FOCUS_OVERRIDE = '1';
+
 let app: RunningApp;
 let server: TestServer;
 const browsers: Browser[] = [];
@@ -232,6 +235,27 @@ test('E3: 사람 창이 앞에 없을 때(다른 앱을 쓰는 중) 세션이 �
   expect(s.offscreenFocusCount).toBeGreaterThan(0);
   if (!before) expect(s.windowFocused).toBe(false); // 앞에 없던 창을 끌어오지 않는다(다른 앱의 입력을 빼앗지 않는다)
   expect(s.focusedSession).toBeNull(); // 돌아오면 사람 쪽으로 간다
+});
+
+test('E3: 창이 앞에 없으면 보이지 않는 세션이 가져간 포커스를 바로 되돌리지 않고 미뤘다가, 창이 다시 앞으로 오면 사람 쪽으로 되돌린다(ADR-0009 3-1, 시험용 스위치)', async () => {
+  const a = await createSession(app);
+  await ui(`document.querySelector('#address').focus()`);
+  await app.request({ type: 'testWindowFocus', focused: false }, 'done'); // 사람이 다른 앱을 쓰는 중
+  const before = (await shown(app)).offscreenFocusCount;
+  const page = (await connect(a)).contexts()[0].pages()[0];
+  await page.goto(`${server.base}/widgets`);
+  await page.bringToFront();
+  await waitFor(async () => (await shown(app)).offscreenFocusCount > before, '보이지 않는 세션 탭이 포커스를 받음');
+  await new Promise((r) => setTimeout(r, 300)); // 되돌림은 한 틱 뒤에 한다: 미루지 않았다면 이 사이에 돌아온다
+  const away = await shown(app);
+  expect(away.windowFocused).toBe(false);
+  expect(away.restorePending).toBe(true); // 미뤘다(창을 끌어올 수 있는 focus()를 부르지 않았다)
+  expect(away.focusedSession).toBeNull(); // 돌아오면 키가 갈 곳은 사람 쪽
+  await app.request({ type: 'testWindowFocus', focused: true }, 'done'); // 사람이 돌아온다
+  await waitFor(async () => !(await shown(app)).restorePending, '돌아오면 미룬 되돌림을 한다');
+  const back = await shown(app);
+  expect(back.focusedSession).toBeNull();
+  expect(back.focusedUi).toBe(true); // 쓰던 자리(주소창, 창 UI)
 });
 
 test('E4: 사람이 내 탭이나 B를 보는 동안에도 A의 CDP 조작(이동·클릭·스크린샷)이 된다', async () => {

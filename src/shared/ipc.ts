@@ -7,6 +7,8 @@ export type LauncherCommand =
   | { type: 'listSessions' }
   /** 사람 창 왼쪽 영역에 지금 보이는 탭(테스트·진단용) */
   | { type: 'shownTab' }
+  /** 시험용: 사람 창이 OS에서 앞에 있는지를 정해 둔다(AGENT_BROWSER_TEST_FOCUS_OVERRIDE=1일 때만, 작업 20261130-embedded-reverify) */
+  | { type: 'testWindowFocus'; focused: boolean }
   /** label: 세션 이름(카드 20261120-session-labels). 없으면 이름 없음 */
   | { type: 'createSession'; sessionId: string; label?: string }
   | { type: 'newTab'; sessionId: string }
@@ -56,7 +58,7 @@ export type BrowserReply =
   | { type: 'windows'; windows: WindowInfo[] }
   | { type: 'sessions'; sessionIds: string[] }
   /** view: 사람 탭을 보는 중이면 human, 세션을 보는 중이면 session(그 세션에 탭이 없으면 targetId 없음) */
-  | { type: 'shownTab'; view: 'human' | 'session'; sessionId?: string; targetId?: string; /** 내 탭을 볼 때 내 탭 view가 보이는지(확장 화면을 열면 false) */ humanTabShown?: boolean; exposed: Rect[]; content: { width: number; height: number }; focusedSession: string | null; focusedUi: boolean; windowFocused: boolean; offscreenFocusCount: number }
+  | { type: 'shownTab'; view: 'human' | 'session'; sessionId?: string; targetId?: string; /** 내 탭을 볼 때 내 탭 view가 보이는지(확장 화면을 열면 false) */ humanTabShown?: boolean; exposed: Rect[]; content: { width: number; height: number }; focusedSession: string | null; focusedUi: boolean; windowFocused: boolean; offscreenFocusCount: number; /** 창이 앞에 없어 포커스 되돌림을 미뤄 둔 중 */ restorePending: boolean }
   /** badge: Dock 배지에 보인 기다리는 승인 수, notices: 띄운 승인 알림 수 */
   | { type: 'attention'; badge: number; notices: number; bounces: number; noticeFailures: number }
   /** roles: 앱 메뉴 항목 역할(소문자) */

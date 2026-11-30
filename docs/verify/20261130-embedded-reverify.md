@@ -79,3 +79,10 @@
 
 ## 멈춤 (같은 항목 2회 연속 FAIL)
 원인 분류: **설계·정보 문제**. 지키려는 위험이 이 Mac(macOS 27.2.1)에서는 사람에게 일어나지 않아 실제 키 시험으로는 그 코드의 고장을 볼 수 없다. 사람 결정을 받는다
+
+## 2회차 뒤 고침 (사람 결정 "시험용 스위치로 지키기", 수행 쪽 기록 — 3회차 검증자가 다시 판정)
+- 시험 먼저: `embedded.spec.ts` "E3: 창이 앞에 없으면 … 미뤘다가 … 되돌린다" — 스위치가 없을 때 실패("브라우저가 testWindowFocus에 30000ms 안에 답하지 않았다")
+- 구현: 시험용 명령 `testWindowFocus`(`AGENT_BROWSER_TEST_FOCUS_OVERRIDE=1`일 때만, 아니면 오류로 거절) — 사람 창의 "앞에 있음" 값을 정해 두고, true로 바꾸면 실제 `win` focus 처리 길을 그대로 탄다. 진단 값 `shownTab.restorePending` 추가. 사람이 쓰는 앱 동작은 바뀌지 않음
+- 일부러 깨뜨린 결과(새 시험): 변이2 미루기 끔 → 실패(`restorePending` Expected true / Received false), 변이3 돌아왔을 때 되돌림 안 함 → 실패("돌아오면 미룬 되돌림을 한다" 기다림), 변이1 tabFocused 되돌림 끔 → 이 시험은 통과(배치 뒤 되돌림 길이 같은 일을 함), 변이1은 K1·K2가 잡음
+- ADR-0009 3-1에 "이 Mac에서는 창 끌어오기가 재현되지 않음, 그래서 스위치로 지킨다" 기록
+- 확인: `npm run lint` 0, `npm test` 0(단위 372/372, E2E 178/178), `npm run test:realkeys` 4/4
