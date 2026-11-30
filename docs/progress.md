@@ -10,7 +10,7 @@
   - **확장 내리기 후속 9건**(정본 `docs/spec-ext-unload-followups.md`): 만드는 중 예외·다시 읽기 실패·같은 확장 두 줄·알림 순서·탭 없어진 뒤 다시 읽기 등. 검증 `docs/verify/20261129-ext-unload-followups.md` 최종 PASS(D1은 사람 판정). 확인 명령(dceecd2): build·lint 0, 단위 372/372, E2E 174/174
   - 20261128-ext-hiding(CDP로 숨기기)은 검증 5회 FAIL로 닫고 이 방식으로 바꿨다(`docs/verify/20261128-ext-hiding.md`)
 - 확인 명령(59b8b28, 이 Mac): build·lint 0, 단위 360/360, E2E 168/169(실패 1건 bookmarks B2는 이 작업 밖 흔들림, 따로 5/5 통과). 그 뒤는 문서만 바뀜
-- 흔들리는 E2E(이 작업 밖, 앱 시작 때 "사람 창 UI" 기다림 시간 초과): endpoint R3, bookmarks B2, follow F1·F2 첫 확인
+- 흔들리는 E2E(전체 실행에서 가끔 실패, 단독으로는 통과 — I-028): endpoint R3·R10, bookmarks B2(앱 시작 때 "사람 창 UI" 기다림 시간 초과), follow F1·F2 첫 확인, embedded E3(사람 창이 앞에 없을 때 OS 포커스). 원인 조사는 `docs/tasks.md` D6
 
 ## 다음 할 일
 - 후속 D5(`docs/tasks.md`) 가운데 고칠 것을 사람이 정한다: 같은 확장 두 폴더가 모두 읽힐 때 카드와 실제 폴더가 다름(Electron 실제 동작 확인 필요) 등

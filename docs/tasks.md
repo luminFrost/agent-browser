@@ -82,6 +82,7 @@ E1~E3·H1·H3는 aa5d72e·342d112·4913b9d에서 끝남(검증 2회 PASS). 아�
 | D3 | 기록: ADR-0012 결정 3·4, README, spec.md, 설계 문서 사본 | 문서 | U10 | 대조 | [x] (확장 화면 안내 문구도 새 방식으로) |
 | D4 | 후속(Minor, 사람이 정함): 검증 3회차 m1~m9 — 동기 예외 때 creatingSessions 누수, resume 실패가 enabled를 끔, 실제로 뺀 뒤 예외 때 카드 어긋남, 내려 둔 동안 같은 id 두 줄, 알림이 취소 확인보다 먼저, 닫힘 전 다시 읽기, 낡은 시험 제목, 설계 문서 사본 다른 곳의 옛 문장, 기록·카드 시험 공백 | `src/browser/main.ts`, `extensions.ts`, 시험, 설계 문서 사본 | — | — | [x] 20261129-ext-unload-followups(`docs/spec-ext-unload-followups.md`) |
 | D5 | 후속(20261129-ext-unload-followups 검증 4회차): 같은 확장 두 폴더가 모두 읽히면 카드는 먼저 폴더·실제는 나중 폴더(세션 밖 add도 같음, Electron 실제 동작 확인 필요) · 2초 넘게 안 없어지는 탭 · 끝나기 직전 닫은 탭은 기다리지 않음 · 켤 때 잠깐 실패가 꺼짐으로 저장(loadAll) · id 없는 꺼진 줄과 같은 사본 두 줄 · 꺼진 카드 "다시 읽기" 무반응 · tabsGone 연결 시험 · 묶은 앱에 시험용 분기 · `agent.ready` 중 닫힌 세션 알림 · API 진단 상태 목록에 suspended | `src/browser/extensions.ts`, `main.ts`, `agentSession.ts`, 시험, 설계 문서 사본 | — | — | [ ] 후속 |
+| D6 | 흔들리는 E2E 원인 조사(I-028): endpoint R3·R10, bookmarks B2, follow F1·F2, embedded E3 — 전체 실행에서만 가끔 실패, 앱 시작 "사람 창 UI" 기다림·OS 포커스와 관련 | `tests/e2e/helpers.ts`, 해당 spec | — | 전체 `npm test` 여러 번 | [ ] |
 
 ## 가벼운 경로 작업 (정본은 카드 `.aif/tasks/<ID>/card.md`, 기록은 `docs/aif/tasks/`)
 | 작업 | 내용 | PR | 상태 |

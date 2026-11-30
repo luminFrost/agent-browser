@@ -248,6 +248,56 @@
       "text": "검증자에게 넘기는 지시에 '지적마다 이번 변경이 만든 것인지, 전부터 있던 동작인지'를 표시하게 하고, 전부터 있던 동작은 판정 기준대로 후속으로 분류한다(후속 정리 작업에서 회차마다 옛 동작이 새 Major로 올라와 검증이 끝나지 않음)",
       "status": "approved",
       "decided": "2026-11-30T08:55:27.253+09:00"
+    },
+    {
+      "id": "I-026",
+      "created": "2026-11-30T09:18:23.355+09:00",
+      "task": "20261119-embedded-sessions",
+      "scope": "project",
+      "cause": "plan_gap",
+      "text": "창·포커스·입력을 다루는 작업은 기획 때 묻는다: 앱 창이 앞에 없을 때, 최소화됐을 때, 다른 앱을 쓰는 중일 때 포커스·키 입력·창 끌어오기는 어떻게 돼야 하나?(.aif/plan-questions.md)",
+      "status": "done",
+      "decided": "2026-11-30T09:19:21.211+09:00"
+    },
+    {
+      "id": "I-027",
+      "created": "2026-11-30T09:18:23.471+09:00",
+      "task": "20261123-update-notice",
+      "scope": "project",
+      "cause": "plan_gap",
+      "text": "설정·끄기 방법이 터미널 밖(Dock·Finder로 켠 앱)에서도 닿는가, 실패하면 사용자는 어떤 상태로 남나(원래 앱이 다시 열리나)를 기획 때 묻는다(.aif/plan-questions.md)",
+      "status": "done",
+      "decided": "2026-11-30T09:19:21.319+09:00"
+    },
+    {
+      "id": "I-028",
+      "created": "2026-11-30T09:18:23.585+09:00",
+      "task": "20261119-embedded-sessions",
+      "scope": "project",
+      "cause": "process",
+      "text": "전체 실행에서 흔들리는 E2E(embedded E3, follow F1·F2, endpoint R3·R10, bookmarks B2 — 모두 앱 시작·OS 포커스 기다림)를 docs/progress.md에 목록으로 두고, 원인 조사 작업을 따로 연다",
+      "status": "done",
+      "decided": "2026-11-30T09:19:21.432+09:00"
+    },
+    {
+      "id": "I-029",
+      "created": "2026-11-30T09:18:23.700+09:00",
+      "task": "20261129-ext-unload",
+      "scope": "framework",
+      "cause": "setting",
+      "text": "aif 판정 측정 버그 고치기: (1) 배포 뒤 고침 커밋을 셀 때 Task 트레일러를 정확히 맞춘다(지금 정규식 'Task:\\s*<ID>\\b'는 20261129-ext-unload가 20261129-ext-unload-followups도 맞춘다), (2) usage 이벤트가 없어 토큰 0인 작업은 '측정 안 됨'으로 보이고 기대 대비에서 뺀다",
+      "status": "approved",
+      "decided": "2026-11-30T09:19:20.959+09:00"
+    },
+    {
+      "id": "I-030",
+      "created": "2026-11-30T09:18:23.809+09:00",
+      "task": "20261122-release-v022",
+      "scope": "framework",
+      "cause": "setting",
+      "text": "효율 판정의 '검증 2회 이상이면 주의·3회 이상이면 문제'를 검증 시도 수가 아니라 FAIL 수로 센다(FAIL 없이 다시 검증한 S 작업이 주의로 나옴: approval-attention·release-v022)",
+      "status": "approved",
+      "decided": "2026-11-30T09:19:21.077+09:00"
     }
   ]
 }
