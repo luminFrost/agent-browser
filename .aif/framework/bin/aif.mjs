@@ -435,7 +435,7 @@ function cmdTask(args) {
 
 // ───────────────────────── harvest (세션 기록 보관) ─────────────────────────
 
-function harvestOne(sessionId, transcript) {
+function harvestOne(sessionId, transcript, { refresh = true } = {}) {
   const lines = readText(transcript).split('\n').filter(Boolean);
   if (!lines.length) return null;
   const seen = new Map();
@@ -467,19 +467,25 @@ function harvestOne(sessionId, transcript) {
   const tasksDir = P('.aif/tasks');
   const refreshed = new Set();
   for (const id of exists(tasksDir) ? fs.readdirSync(tasksDir) : []) {
-    const evs = readEvents(id).filter((e) => e.session_id === sessionId);
-    if (!evs.length || evs.some((e) => e.type === 'usage' && e.data.session === sessionId)) continue;
+    const all = readEvents(id);
+    const evs = all.filter((e) => e.session_id === sessionId && e.type !== 'usage');
+    if (!evs.length) continue;
+    // 세션이 길게 이어지면(압축·재개) 한 번 센 뒤에도 토큰이 늘어난다: 이미 센 만큼을 빼고 늘어난 만큼만 더한다
+    const had = { input: 0, output: 0, cache_read: 0, cache_write: 0, requests: 0 };
+    for (const e of all) if (e.type === 'usage' && e.data.session === sessionId) for (const k of Object.keys(had)) had[k] += e.data[k] || 0;
     const a = ms(evs[0].ts) - 5 * 60e3, b = ms(evs[evs.length - 1].ts) + 60e3;
     const sum = { input: 0, output: 0, cache_read: 0, cache_write: 0, requests: 0 };
     for (const r of perMsg) {
       const t = r.ts ? ms(r.ts) : null;
       if (t === null || (t >= a && t <= b)) { sum.input += r.input; sum.output += r.output; sum.cache_read += r.cache_read; sum.cache_write += r.cache_write; sum.requests++; }
     }
-    appendEvent('usage', { session: sessionId, ...sum }, { session_id: sessionId }, id);
+    const delta = Object.fromEntries(Object.keys(sum).map((k) => [k, sum[k] - had[k]]));
+    if (!Object.values(delta).some((v) => v > 0)) continue;
+    appendEvent('usage', { session: sessionId, ...delta }, { session_id: sessionId }, id);
     refreshed.add(id);
   }
-  // 이미 닫힌 작업은 토큰이 뒤늦게 들어오므로 기록 문서·장부를 다시 쓴다
-  for (const id of refreshed) {
+  // 이미 닫힌 작업은 토큰이 뒤늦게 들어오므로 기록 문서·장부를 다시 쓴다(close 안에서 부르면 하지 않는다)
+  for (const id of refresh ? refreshed : []) {
     if (readEvents(id).some((e) => e.type === 'task.end') && exists(DOCS('tasks', `${id}.md`))) { try { cmdClose([id], { quiet: true }); } catch (e) { logError('harvest-close', e); } }
   }
   const idx = readJson(P('.aif/sessions/index.json'), {});
@@ -493,7 +499,9 @@ function cmdHarvest(args) {
     const h = readStdin();
     const idx = readJson(P('.aif/sessions/index.json'), {});
     for (const [sid, v] of Object.entries(idx)) {
-      if (sid === h.session_id || v.harvested || !v.transcript_path || !exists(v.transcript_path)) continue;
+      if (sid === h.session_id || !v.transcript_path || !exists(v.transcript_path)) continue;
+      // 한 번 센 세션도 그 뒤 기록이 늘었으면(같은 세션을 이어 씀) 다시 센다
+      if (v.harvested && fs.statSync(v.transcript_path).mtimeMs <= ms(v.harvested)) continue;
       try { harvestOne(sid, v.transcript_path); } catch (e) { logError('harvest-pending', e); }
     }
     return;
@@ -572,7 +580,8 @@ function cmdGit(args) {
     const [file, source] = rest;
     if (!file || ['merge', 'squash'].includes(source)) return;
     const cur = current();
-    if (!cur) return;
+    // 닫힌 작업에는 붙이지 않는다: 닫힌 뒤 만든 다른 고침 커밋이 그 작업의 "배포 뒤 고침"으로 세어진다(20261130-aif-record-fixes)
+    if (!cur || cur.closed) return;
     const msg = readText(file);
     if (/^Task:\s/m.test(msg)) return;
     const lines = msg.split('\n');
@@ -629,6 +638,9 @@ function deriveActivities(events, judg, cfg) {
   let turn = 0;
   const promptLabels = {};
   for (const j of (judg && judg.items) || []) if (j.kind === 'prompt' && j.label && j.label !== 'uncertain') promptLabels[j.candidate_id] = j.label;
+  /** 두 판정자가 갈린 사람 메시지: 어느 한쪽이 붙인 이름마다 "확인 필요" 활동(prompt.<이름>?)으로 남긴다 */
+  const promptMaybe = {};
+  for (const j of (judg && judg.items) || []) if (j.kind === 'prompt' && j.label === 'uncertain' && j.labels) promptMaybe[j.candidate_id] = [...new Set(Object.values(j.labels).filter(Boolean))];
   const claimLabels = {};
   for (const j of (judg && judg.items) || []) if (j.kind === 'claim' && j.label) claimLabels[j.candidate_id] = j.label;
   for (const e of events) {
@@ -637,6 +649,7 @@ function deriveActivities(events, judg, cfg) {
       turn++; e._turn = turn;
       const lab = promptLabels['p-' + turn];
       if (lab) add('prompt.' + lab, e, { turn });
+      for (const maybe of promptMaybe['p-' + turn] || []) add(`prompt.${maybe}?`, e, { turn });
       if (['correction', 'stop', 'revert', 'direction_change'].includes(lab)) add('correction', e, { turn, label: lab });
       if (d.skill === 'code-review' && e.phase === 'verify') add('builtin.code_review_in_verify', e);
       if (d.skill === 'goal') add('builtin.goal_set', e);
@@ -716,7 +729,11 @@ function evalRules(rules, ctx) {
         } else {
           for (const b of bs) {
             res.activations++;
-            if (!has(r.a).some((a) => a.t <= b.t)) res.violations.push({ ts: b.ts, detail: `${b.name}${b.file ? ' ' + b.file : ''} 전에 ${[].concat(r.a).join('/')} 없음` });
+            if (has(r.a).some((a) => a.t <= b.t)) continue;
+            // 판정이 갈린 것만 앞에 있으면 위반이 아니라 확인 필요(사람이 정한다)
+            const maybe = [].concat(r.a).flatMap((x) => has(`${x}?`)).find((a) => a.t <= b.t);
+            if (maybe) (res.uncertain = res.uncertain || []).push({ ts: b.ts, detail: `${b.name} 전의 ${[].concat(r.a).join('/')}가 두 판정자 사이에서 갈림(턴 ${maybe.turn}) — 사람 확인 필요` });
+            else res.violations.push({ ts: b.ts, detail: `${b.name}${b.file ? ' ' + b.file : ''} 전에 ${[].concat(r.a).join('/')} 없음` });
           }
         }
         break;
@@ -770,7 +787,7 @@ function evalRules(rules, ctx) {
       }
     }
     if (aiPending) { res.status = 'ai-pending'; res.violations = []; }
-    else res.status = res.activations === 0 ? 'n/a' : res.violations.length ? 'violated' : 'ok';
+    else res.status = res.activations === 0 ? 'n/a' : res.violations.length ? 'violated' : (res.uncertain || []).length ? 'uncertain' : 'ok';
     results.push(res);
   }
   return results;
@@ -1220,6 +1237,8 @@ function taskDocData(r) {
   }
   const viol = a.rules.filter((x) => x.status === 'violated');
   L.push('', '### 규칙 위반', ...(viol.length ? viol.map((x) => `- ${x.id}: ${x.text} — ${x.violations.map((v) => v.detail).join('; ')}`) : ['- 없음']));
+  const unsure = a.rules.filter((x) => x.status === 'uncertain');
+  if (unsure.length) L.push('', '### 규칙 확인 필요 (판정이 갈려 위반으로 세지 않음)', ...unsure.map((x) => `- ${x.id}: ${x.text} — ${x.uncertain.map((v) => v.detail).join('; ')}`));
   const causes = ((r._judg && r._judg.items) || []).filter((x) => x.kind === 'cause');
   L.push('', '### 원인 (AI 판정)', ...(causes.length ? causes.map((x) => `- [${CAUSE_KO[x.label] || x.label}] ${x.suggestion || ''}`) : [r._judg ? '- 원인 후보 없음' : (r.size === 'L' || [r.verdict_rules, r.verdict_eff, r.verdict_quality].some((v) => v !== '정상') ? '- 판정 전 (/aif-report가 판정한다)' : '- 판정 안 함 (S·M이고 세 판정이 모두 정상)')]));
   return L.join('\n');
@@ -1264,6 +1283,12 @@ function cmdClose(args, { quiet = false } = {}) {
   if (!ids.length) throw new Error('기록할 작업이 없습니다.');
   const ledger = readLedger();
   for (const id of ids) {
+    // 이 작업의 세션 토큰을 먼저 거둔다: 세션이 끝나지 않았거나 끝난 뒤 이어 쓴 경우에도 지금까지의 토큰이 들어간다
+    const idx = readJson(P('.aif/sessions/index.json'), {});
+    for (const sid of new Set(readEvents(id).map((e) => e.session_id).filter(Boolean))) {
+      const tp = idx[sid] && idx[sid].transcript_path;
+      if (tp && exists(tp)) { try { harvestOne(sid, tp, { refresh: false }); } catch (e) { logError('close-harvest', e); } }
+    }
     const r = taskRecord(id);
     const f = writeTaskDoc(r);
     const row = Object.fromEntries(LEDGER_COLS.map((c) => [c, r[c]]));
