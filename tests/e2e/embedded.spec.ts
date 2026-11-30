@@ -1,7 +1,7 @@
 // spec-embedded-sessions: 에이전트 세션의 탭을 사람 창 안에서 본다(E2·E3·E4·E7). E1은 control.spec, E6은 termination.spec.
 import { test, expect, chromium, type Browser } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { launch, createSession, humanUi, evaluate, shown, targets, waitFor, CdpClient, type SessionInfo } from './helpers';
+import { launch, createSession, humanUi, evaluate, shown, targets, waitFor, sessionIds, CdpClient, type SessionInfo } from './helpers';
 import { startTestServer, type TestServer } from '../fixtures/server';
 import type { RunningApp } from '../../src/launcher/app';
 
@@ -36,6 +36,13 @@ const view = async (s: SessionInfo) => {
 };
 const connect = async (s: SessionInfo) => { const b = await chromium.connectOverCDP(s.browserUrl); browsers.push(b); return b; };
 const firstTargetId = async (s: SessionInfo) => ((await (await fetch(s.browserUrl + 'json/list')).json()) as { id: string }[])[0].id;
+
+test('E1: 세션 A·B를 만들어도 OS 창은 사람 창 하나뿐이고, 패널과 세션 목록에 A·B가 있다(작업 20261130-embedded-reverify)', async () => {
+  const [a, b] = [await createSession(app), await createSession(app)];
+  expect((await app.request({ type: 'listWindows' }, 'windows')).windows).toEqual([{ kind: 'human' }]);
+  expect((await sessionIds(app)).sort()).toEqual([a.id, b.id].sort());
+  await waitFor(async () => (await ui<string[]>(`[...document.querySelectorAll('#sessions .session')].map((x) => x.dataset.sessionId)`)).sort().join() === [a.id, b.id].sort().join(), '패널에 A·B');
+});
 
 test('E2: 패널에서 세션 A를 누르면 왼쪽에 A의 탭이 보이고, A가 이동하면 따라 바뀌며, "내 탭으로"로 돌아온다', async () => {
   const a = await createSession(app);
