@@ -399,6 +399,23 @@ function cmdTask(args) {
     if (!live && !process.env.AIF_NOW) console.log('경고: 이 세션에서 Claude Code 훅 기록이 없습니다. Claude Code를 이 프로젝트 폴더에서 시작하지 않았거나(데스크톱 앱에서 다른 폴더로 열고 이동한 경우 등) 훅이 꺼져 있습니다. 기록이 남지 않으니 사람에게 알리고, 이 폴더에서 Claude Code를 다시 시작하도록 안내하세요.');
     return;
   }
+  if (sub === 'abandon') {
+    // 그만둔 작업 닫기: aif task abandon <ID> [--by <이어 받은 작업 ID>] [--reason "<이유>"] [--at <그만둔 시각 ISO>]. 지금 작업이 아니어도 된다(20261130-aif-record-fixes)
+    const id = rest.find((x) => !x.startsWith('--'));
+    const flagOf = (k) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : null; };
+    if (!id || !exists(path.join(taskDir(id), 'events.jsonl'))) throw new Error(`작업 기록이 없습니다: ${id || '(ID 없음)'}`);
+    if (readEvents(id).some((e) => e.type === 'task.end')) throw new Error(`이미 닫힌 작업입니다: ${id}`);
+    const at = flagOf('--at');
+    if (at && Number.isNaN(Date.parse(at))) throw new Error(`--at 시각을 읽지 못했습니다: ${at}`);
+    const keep = process.env.AIF_NOW;
+    if (at) process.env.AIF_NOW = at; // 기록은 실제로 그만둔 때로 남긴다
+    try { appendEvent('task.end', { abandoned: true, superseded_by: flagOf('--by'), reason: flagOf('--reason') }, {}, id); }
+    finally { if (keep === undefined) delete process.env.AIF_NOW; else process.env.AIF_NOW = keep; }
+    if (cur && cur.task === id && !cur.closed) setCurrent({ ...cur, closed: true, ended: isoNow() });
+    console.log(`${id}을(를) 그만둠으로 닫았습니다.`);
+    cmdClose([id]);
+    return;
+  }
   if (!cur || (cur.closed && sub !== 'show')) throw new Error('진행 중인 작업이 없습니다. /aif-plan으로 시작하세요.');
   if (sub === 'phase') {
     const to = rest[0];
@@ -1190,7 +1207,7 @@ function taskRecord(id) {
   const judg = readJson(path.join(taskDir(id), 'ai-judgments.json'), null);
   return {
     id, title: titleOf(goal, id), purpose: a.purpose, variant: a.variant, size: a.size, strength: strengthOf(goal), goal,
-    start: start ? start.ts : evs[0].ts, end: end ? end.ts : null, status: end ? '완료' : `진행 중 (${(current() || {}).task === id ? (current() || {}).phase : '-'})`,
+    start: start ? start.ts : evs[0].ts, end: end ? end.ts : null, status: end ? (end.data && end.data.abandoned ? `그만둠${end.data.superseded_by ? ` (이어 받은 작업 ${end.data.superseded_by})` : ''}` : '완료') : `진행 중 (${(current() || {}).task === id ? (current() || {}).phase : '-'})`,
     active_min: e.active_minutes, wall_min: end ? Math.round((ms(end.ts) - ms((start || evs[0]).ts)) / 6e4) : null,
     ai_min: e.ai_minutes, wait_min: e.wait_minutes,
     budget_min: (e.budget || {}).minutes || null, budget_ratio: (e.budget_ratio || {}).minutes ?? null,
@@ -1319,7 +1336,7 @@ function collectDaily() {
       if (prev !== null && t - prev <= 5 * 6e4) get(dayKey(t)).active_min += (t - prev) / 6e4;
       prev = t;
       if (e.type === 'prompt' && !/^\s*<task-notification>/.test(e.data.text || '') && !/^Below is a conversation/.test(e.data.text || '')) get(dayKey(t)).prompts++;
-      if (e.type === 'task.end') get(dayKey(t)).tasks_done++;
+      if (e.type === 'task.end' && !(e.data && e.data.abandoned)) get(dayKey(t)).tasks_done++;
     }
   }
   const sdir = P('.aif/sessions');
@@ -1376,7 +1393,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{border-bottom:1px
 .b{padding:0 8px;border-radius:10px;border:1px solid;font-size:12px}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}</style></head><body>
 <h1>AI 작업 대시보드</h1><div class="mut">자동 생성 ${esc(isoNow().slice(0, 16).replace('T', ' '))} · 원본: docs/aif/ledger.csv, .aif/sessions</div>
 <h2>작업</h2><table><tr><th>작업</th><th>규모</th><th>시작</th><th>완료</th><th>실작업</th><th>기대 대비</th><th>토큰</th><th>검증(FAIL)</th><th>규칙</th><th>효율</th><th>완성도</th></tr>
-${ledger.map((r) => `<tr><td>${esc(r.title || r.id)}<div class="mut">${esc(r.id)}</div></td><td>${esc(r.size || '-')}</td><td>${esc(fmtTs(r.start))}</td><td>${esc(r.end ? fmtTs(r.end) : r.status)}</td><td>${esc(durText(Number(r.active_min)))}</td><td>${esc(r.budget_ratio ?? '-')}</td><td>${esc(num(r.tokens_total))}</td><td>${esc(r.verify_rounds)}(${esc(r.verify_fails)})</td><td>${badge(r.verdict_rules)}</td><td>${badge(r.verdict_eff)}</td><td>${badge(r.verdict_quality)}</td></tr>`).join('')}</table>
+${ledger.map((r) => `<tr><td>${esc(r.title || r.id)}<div class="mut">${esc(r.id)}${/^그만둠/.test(r.status || '') ? ` · ${esc(r.status)}` : ''}</div></td><td>${esc(r.size || '-')}</td><td>${esc(fmtTs(r.start))}</td><td>${esc(r.end ? fmtTs(r.end) : r.status)}</td><td>${esc(durText(Number(r.active_min)))}</td><td>${esc(r.budget_ratio ?? '-')}</td><td>${esc(num(r.tokens_total))}</td><td>${esc(r.verify_rounds)}(${esc(r.verify_fails)})</td><td>${badge(r.verdict_rules)}</td><td>${badge(r.verdict_eff)}</td><td>${badge(r.verdict_quality)}</td></tr>`).join('')}</table>
 <div class="grid">
 <div class="card"><h2>일별 실작업</h2>${bars(daily, 'active_min', durText)}</div>
 <div class="card"><h2>일별 토큰 (캐시 읽기 제외)</h2>${bars(daily, 'tokens', num)}</div>
