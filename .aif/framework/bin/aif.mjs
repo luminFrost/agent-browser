@@ -641,7 +641,7 @@ function taskGoalDoc(id, route, cfg) {
   return f && /\.md$/.test(f) && exists(P(f)) ? f : goalDocPath(route, cfg);
 }
 /** 이름은 기준처럼 보여도 기준이 아니라고 밝힌 머리(예: "상한 (완료 기준이 아니다)", "요구사항이 아닌 것", "Out of scope") */
-const NOT_CRITERIA = /아니다|아님|아닌|제외|비목표|\bnot\b|out of scope/i;
+const NOT_CRITERIA = /(기준|요구사항|인수 사례)[이가]?\s*아니|기준\s*아님|비목표|out of scope|not (acceptance|criteria|requirements)/i;
 function criteriaCount(id, route, cfg) {
   const lines = readText(P(taskGoalDoc(id, route, cfg))).split(/\r?\n/);
   // 이름이 맞는 머리(어느 수준이든)부터 같거나 높은 수준의 다음 머리 전까지가 그 절이다(### 하위 절 포함, 단 기준이 아니라고 밝힌 하위 절은 뺀다).
@@ -650,10 +650,16 @@ function criteriaCount(id, route, cfg) {
   const boxes = new Set(), ids = new Set();
   let level = null; // 기준 절 안이면 그 머리 수준(일반 줄로 시작했으면 Infinity: 어느 머리든 닫는다)
   let skip = null; // 기준 절 안에서 기준이 아니라고 밝힌 하위 절의 수준
-  let fence = false;
+  let fence = null; // 열린 코드 블록의 표시(``` 또는 ~~~, 3개 이상). 같은 글자로 같거나 더 긴 줄이 닫는다
   lines.forEach((l, i) => {
-    if (/^\s*```/.test(l)) { fence = !fence; return; }
-    const h = fence ? null : l.match(/^(#+)\s+(.*)$/);
+    const f = l.match(/^\s*(`{3,}|~{3,})/);
+    if (f) {
+      if (fence === null) fence = f[1];
+      else if (f[1][0] === fence[0] && f[1].length >= fence.length && l.trim() === f[1]) fence = null;
+      return;
+    }
+    if (fence !== null) return; // 코드 블록 안의 줄은 아무것도 세지 않는다
+    const h = l.match(/^(#+)\s+(.*)$/);
     if (h) {
       const lv = h[1].length;
       if (skip !== null && lv <= skip) skip = null;
@@ -949,8 +955,12 @@ function cmdAnalyze(args, { quiet = false } = {}) {
   for (let k = 0; k < inTime.length; k++) {
     const e = inTime[k];
     // AI 시간은 실작업(5분 넘는 빈 시간 제외), 사람 대기는 턴 끝 → 다음 프롬프트 (자리 비움 포함)
-    // 턴 끝이 그만둔 시각을 넘으면 그만둔 시각까지만 센다
-    if (e.type === 'prompt') { const t = events.find((x) => x.type === 'turn' && ms(x.ts) > ms(e.ts)); if (t) ai += activeMin(ms(e.ts), Math.min(ms(t.ts), cutAt)) * 6e4; }
+    // 짝은 같은 세션에서 이 프롬프트 뒤의 첫 턴. 그만둔 시각을 넘거나 턴이 없으면(세션이 끊김) 그만둔 시각까지
+    if (e.type === 'prompt') {
+      const t = inTime.slice(k + 1).find((x) => x.type === 'turn' && x.session_id === e.session_id);
+      const end = t ? ms(t.ts) : cutAt;
+      if (Number.isFinite(end)) ai += activeMin(ms(e.ts), end) * 6e4;
+    }
     if (e.type === 'turn') { const p = inTime.slice(k + 1).find((x) => x.type === 'prompt' && !/^\s*<task-notification>/.test(x.data.text || '')); if (p) wait += ms(p.ts) - ms(e.ts); }
   }
   const bgUsage = allEvents.filter((e) => e.type === 'usage' && bg.has(e.data.session)).reduce((s, e) => s + (e.data.input || 0) + (e.data.output || 0) + (e.data.cache_write || 0), 0);
