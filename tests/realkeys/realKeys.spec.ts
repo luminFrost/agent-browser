@@ -16,7 +16,7 @@ const osa = (script: string) => execFileSync('osascript', ['-e', script], { enco
 const typeKeys = (s: string) => {
   try { osa(`tell application "System Events" to keystroke "${s}"`); } catch (e) {
     throw new Error(`실제 키 입력을 보내지 못했다: macOS가 이 시험을 돌리는 앱(터미널, Orca에서는 "Orca Agents")에 키보드를 대신 누를 권한("손쉬운 사용")을 주지 않았다.\n` +
-      `시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 그 앱을 켠다(목록에 없으면 + 로 더한다). 켠 뒤 그 앱을 다시 열고 \`npx playwright test -c playwright.realkeys.config.ts\`를 다시 돌린다.\n원래 오류: ${String(e)}`, { cause: e });
+      `시스템 설정 → 개인정보 보호 및 보안 → 기기 제어 및 데이터 접근(macOS 26 이전 이름 "손쉬운 사용")에서 그 앱을 켠다(목록에 없으면 + 로 더한다). 켠 뒤 그 앱을 다시 열고 \`npx playwright test -c playwright.realkeys.config.ts\`를 다시 돌린다.\n원래 오류: ${String(e)}`, { cause: e });
   }
 };
 const frontPid = () => Number(osa('tell application "System Events" to get unix id of first process whose frontmost is true'));

@@ -24,6 +24,7 @@
 - OS별: macOS에서는 `npm test`가 모두 통과해야 한다. Linux에서는 macOS 전용 단위가 실패하는 것이 정상이다: 설치 스크립트 8건, 기본 프로필 경로 1건, 그리고 파일 시각이 거친 파일 시스템에서 자물쇠 신호 받음 1건(통과할 때도 있다). 그 밖의 단위와 E2E가 통과하면 된다(CI도 Linux는 E2E, macOS는 단위로 나눠 돈다)
 - 테스트 하나: `npx vitest run <파일>` / `npm run build && npx playwright test <파일> -g <이름>`
 - 타입/린트: `npm run lint`
+- macOS 실제 키 입력 확인: `npx playwright test -c playwright.realkeys.config.ts` (실제 창을 띄우고 OS 키 입력을 보낸다. 이 명령을 돌리는 앱(Orca에서는 "Orca Agents")이 시스템 설정 → 개인정보 보호 및 보안 → 기기 제어 및 데이터 접근(예전 이름 "손쉬운 사용")에 켜져 있어야 한다. `npm test`에는 들지 않는다)
 - Mac 앱 묶기: `npm run dist` → `release/Agent-Browser-<버전>-arm64.dmg` / 묶은 앱 확인: `npm run test:dist` (실제 창을 띄운다)
 
 # 규칙 (코드에 없는 결정)
