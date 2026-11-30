@@ -28,6 +28,8 @@ export interface StartOptions {
   onBlocked?(event: { sessionId: string; method: string; reason: string }): void;
   /** 창을 화면에 띄우지 않는다(테스트용). */
   hidden?: boolean;
+  /** 브라우저 출력(stdout·stderr)을 그대로 내보내면서 끝부분을 들고 있는다(테스트 실패 글용, 카드 20261130-flaky-e2e-fix) */
+  keepOutput?: boolean;
   /** 브라우저 응답을 기다리는 최대 시간(ms). */
   replyTimeoutMs?: number;
 }
@@ -45,8 +47,13 @@ export interface RunningApp {
   exited: Promise<void>;
   /** 브라우저 main에 명령을 보내고, 같은 요청 번호의 응답을 기다린다. */
   request<T extends BrowserReply['type']>(command: LauncherCommand, expect: T): Promise<Reply<T>>;
+  /** keepOutput일 때 브라우저 출력의 끝부분(아니면 빈 문자열) */
+  recentOutput(): string;
   stop(): Promise<void>;
 }
+
+/** keepOutput으로 들고 있는 출력의 최대 길이(글자) */
+const KEPT_OUTPUT_CHARS = 4_000;
 
 const DEFAULT_BROWSER_MAIN = resolve(__dirname, '..', '..', 'dist', 'browser', 'main.js');
 const DEFAULT_REPLY_TIMEOUT_MS = 30_000;
@@ -73,8 +80,14 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
     electronBinary(),
     [options.browserMain ?? DEFAULT_BROWSER_MAIN, '--remote-debugging-pipe', `${USER_DATA_FLAG}${options.userDataDir}`, ...(options.hidden ? [HIDDEN_FLAG] : []), ...(options.downloadsDir ? [`${DOWNLOADS_FLAG}${options.downloadsDir}`] : [])],
     // fd 3·4: CDP 파이프, fd 5: 런처 ↔ 브라우저 명령 채널(ipc). TCP는 쓰지 않는다.
-    { stdio: ['ignore', 'inherit', 'inherit', 'pipe', 'pipe', 'ipc'], env: browserEnv() },
+    { stdio: ['ignore', options.keepOutput ? 'pipe' : 'inherit', options.keepOutput ? 'pipe' : 'inherit', 'pipe', 'pipe', 'ipc'], env: browserEnv() },
   );
+  let kept = '';
+  if (options.keepOutput) {
+    const keep = (to: NodeJS.WriteStream) => (d: Buffer) => { to.write(d); kept = (kept + String(d)).slice(-KEPT_OUTPUT_CHARS); };
+    child.stdout?.on('data', keep(process.stdout));
+    child.stderr?.on('data', keep(process.stderr));
+  }
   const rawCdp = new CdpPipe(child.stdio[3] as Writable, child.stdio[4] as Readable);
   // ipc 채널이 닫힌 뒤 보내기 오류가 런처를 죽이지 않게 한다(사람 창을 닫아 브라우저가 끝나는 중 등)
   child.on('error', () => undefined);
@@ -203,6 +216,7 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
     browserPid: child.pid as number,
     controlFile,
     request,
+    recentOutput: () => kept,
     stopSession,
     exited: exited.then(() => undefined),
     async stop() {

@@ -215,14 +215,15 @@ test('E3: 세션을 보는 중 숨은 내 탭이 포커스를 받아도(window.o
 test('E3: 사람 창이 앞에 없을 때(다른 앱을 쓰는 중) 세션이 포커스를 가져가도 창을 앞으로 끌어오지 않고, 돌아왔을 때 키 입력은 사람 쪽으로 간다', async () => {
   const a = await createSession(app);
   const page = (await connect(a)).contexts()[0].pages()[0];
-  // 시험 화면(Xvfb 등)에서는 창이 보통 앞에 없다. 앞에 있던 화면이면 이 비교는 그대로 참이다
+  // 시험 화면(Xvfb 등)에서는 창이 보통 앞에 없다. 앞에 있던 창은 시험 중 다른 앱에 앞자리를 내줄 수 있으나(전체 실행에서 실제로 남),
+  // 그것은 "끌어오기"가 아니다. 그래서 앞에 없던 경우에만 끝까지 앞에 없는지를 본다(카드 20261130-flaky-e2e-fix)
   const before = (await shown(app)).windowFocused;
   await page.goto(`${server.base}/widgets`);
   await page.bringToFront();
   await new Promise((r) => setTimeout(r, 500));
   const s = await shown(app);
   expect(s.offscreenFocusCount).toBeGreaterThan(0);
-  expect(s.windowFocused).toBe(before); // 앞에 없던 창을 끌어오지 않는다(다른 앱의 입력을 빼앗지 않는다)
+  if (!before) expect(s.windowFocused).toBe(false); // 앞에 없던 창을 끌어오지 않는다(다른 앱의 입력을 빼앗지 않는다)
   expect(s.focusedSession).toBeNull(); // 돌아오면 사람 쪽으로 간다
 });
 

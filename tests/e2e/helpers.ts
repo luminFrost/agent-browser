@@ -13,7 +13,7 @@ export const tempDir = (prefix = 'ab-') => mkdtempSync(join(tmpdir(), prefix));
  */
 export async function launch(options: Partial<StartOptions> & { keepFollow?: boolean } = {}): Promise<RunningApp> {
   const { keepFollow, ...rest } = options;
-  const app = await startApp({ userDataDir: tempDir(), hidden: process.env.AB_TEST_SHOW !== '1', ...rest });
+  const app = await startApp({ userDataDir: tempDir(), hidden: process.env.AB_TEST_SHOW !== '1', keepOutput: true, ...rest });
   if (!keepFollow) await setFollow(app, false);
   return app;
 }
@@ -65,12 +65,29 @@ export async function waitFor<T>(fn: () => Promise<T | undefined | false>, what:
   throw new Error(`기다렸지만 안 됨: ${what}${last ? ` (마지막 오류: ${String(last)})` : ''}`);
 }
 
-/** 사람 창의 UI(주소창·탭 막대) 페이지 */
-export async function humanUi(app: RunningApp): Promise<TargetInfo> {
-  return waitFor(async () => {
-    const t = (await targets(app)).find((x) => x.url.includes('/renderer/human/index.html'));
-    return t && (await evaluate<boolean>(app, t.targetId, `!!document.querySelector('#address') && document.readyState === 'complete'`)) ? t : undefined;
-  }, '사람 창 UI');
+/** 브라우저 프로세스가 살아 있는지(신호 0으로 본다) */
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+/**
+ * 사람 창의 UI(주소창·탭 막대) 페이지. 시간을 넘으면 원인을 볼 수 있게 대상 목록·브라우저 프로세스 상태·런처 출력 끝을
+ * 실패 글에 붙인다(카드 20261130-flaky-e2e-fix: 전체 실행에서만 드물게 UI가 안 뜬다)
+ */
+export async function humanUi(app: RunningApp, timeoutMs?: number): Promise<TargetInfo> {
+  try {
+    return await waitFor(async () => {
+      if (!alive(app.browserPid)) return undefined; // 끝난 파이프에 쓰면 처리 안 된 오류가 난다: 기다림만 마저 끝낸다
+      const t = (await targets(app)).find((x) => x.url.includes('/renderer/human/index.html'));
+      return t && (await evaluate<boolean>(app, t.targetId, `!!document.querySelector('#address') && document.readyState === 'complete'`)) ? t : undefined;
+    }, '사람 창 UI', timeoutMs);
+  } catch (e) {
+    const list = alive(app.browserPid)
+      ? await Promise.race([targets(app).then((ts) => ts.map((x) => `${x.type} ${x.url}`).join(', ') || '(없음)', (err: unknown) => `(읽지 못함: ${String(err)})`),
+        new Promise<string>((ok) => setTimeout(() => ok('(답 없음)'), 2_000))])
+      : '(브라우저 없음)';
+    throw new Error([String(e instanceof Error ? e.message : e), `대상: ${list}`,
+      `브라우저 프로세스: ${alive(app.browserPid) ? '살아 있음' : '끝남'} (pid ${app.browserPid})`,
+      `런처 출력 끝:\n${app.recentOutput().slice(-1_500) || '(없음)'}`].join('\n'), { cause: e });
+  }
 }
 
 export interface SessionInfo { id: string; browserUrl: string }

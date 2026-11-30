@@ -375,6 +375,7 @@ interface Window {
     if (!lastSessions) return;
     const { sessions, viewing: shown, follow } = lastSessions;
     followEl.checked = follow;
+    followEl.dataset.loaded = '1'; // main이 보낸 값이 들어왔다(그 전의 꺼짐은 HTML 기본값)
     emptyEl.hidden = sessions.length > 0;
     if (editing && !sessions.some((x) => x.sessionId === editing!.sessionId)) editing = null; // 고치던 세션이 끝났다
     let editInput: HTMLInputElement | null = null;

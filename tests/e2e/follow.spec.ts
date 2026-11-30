@@ -16,12 +16,14 @@ test.afterEach(async () => {
 
 const ui = async <T>(expr: string) => evaluate<T>(app, (await humanUi(app)).targetId, expr);
 const followChecked = () => ui<boolean>(`document.querySelector('#follow').checked`);
+/** main이 보낸 값이 칸에 들어온 뒤의 값. 칸은 HTML에서 꺼진 채 시작해, 그 전에 읽으면 켬·끔을 가릴 수 없다(카드 20261130-flaky-e2e-fix) */
+const loadedFollow = async () => (await waitFor(() => ui<boolean>(`document.querySelector('#follow').dataset.loaded === '1'`), '따라 보기 값이 들어옴'), followChecked());
 const connect = async (s: SessionInfo) => { const b = await chromium.connectOverCDP(s.browserUrl); browsers.push(b); return b.contexts()[0].pages()[0]; };
 const shownSession = async () => (await shown(app)).sessionId ?? null;
 
 test('F1·F2: 처음엔 따라 보기가 켜져 있고, 세션이 생기거나 주소가 바뀌거나 활성 탭이 바뀌면 그 세션을 왼쪽에 보인다(제목만 바뀌면 옮기지 않는다)', async () => {
   app = await launch({ keepFollow: true, hidden: false });
-  expect(await followChecked()).toBe(true);
+  expect(await loadedFollow()).toBe(true);
   const a = await createSession(app);
   await waitFor(async () => (await shownSession()) === a.id, '새 세션 A를 보임');
   const pageA = await connect(a);
@@ -70,9 +72,10 @@ test('F4: 따라 보는 중 "내 탭으로"를 누르면 따라 보기가 꺼지
 test('F5: 스위치 값은 앱을 다시 켜도 남는다', async () => {
   const profile = tempDir();
   app = await launch({ keepFollow: true, userDataDir: profile });
+  expect(await loadedFollow()).toBe(true); // 값이 들어온 뒤에 누른다(그 전의 칸은 HTML 기본값)
   await ui(`document.querySelector('#follow').click()`); // 사람이 끈다
   await waitFor(async () => !(await followChecked()), '끔');
   await app.stop();
   app = await launch({ keepFollow: true, userDataDir: profile });
-  expect(await followChecked()).toBe(false);
+  expect(await loadedFollow()).toBe(false);
 });
