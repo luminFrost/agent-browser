@@ -86,3 +86,32 @@
 - 일부러 깨뜨린 결과(새 시험): 변이2 미루기 끔 → 실패(`restorePending` Expected true / Received false), 변이3 돌아왔을 때 되돌림 안 함 → 실패("돌아오면 미룬 되돌림을 한다" 기다림), 변이1 tabFocused 되돌림 끔 → 이 시험은 통과(배치 뒤 되돌림 길이 같은 일을 함), 변이1은 K1·K2가 잡음
 - ADR-0009 3-1에 "이 Mac에서는 창 끌어오기가 재현되지 않음, 그래서 스위치로 지킨다" 기록
 - 확인: `npm run lint` 0, `npm test` 0(단위 372/372, E2E 178/178), `npm run test:realkeys` 4/4
+
+# 검증 3회차 (커밋 8d5b17f) — PASS
+검증자: 새 reviewer + 새 `/code-review`(487541f..8d5b17f). 앞 회차 판정은 넘기지 않음
+
+## 실행한 명령 (reviewer)
+- `npm run lint` 0 · `npm test` 0(단위 372/372, E2E 178/178) · `npm run test:realkeys` 4/4 · 끝에 `git status` 깨끗
+
+## 기준별 판정
+| # | 판정 | 근거 |
+|---|---|---|
+| E1 | PASS | `embedded.spec.ts:43`, `control.spec.ts:24` |
+| E2 | PASS | `embedded.spec.ts:50`, `:74` |
+| E3 | PASS | `:91`, `:126`, 포커스 `:163`·`:186`·`:205`·`:225`·`:240`, 전체 E2E(입력 막기 포함) |
+| E4 | PASS | `embedded.spec.ts:261`, `attach.spec` A1·A3, `compatExtended.spec.ts:46` |
+| E5 | PASS | isolation·formGate(R12)·downloadGate(R13, `:56`)·sharedState 포함 전체 통과 |
+| E6 | PASS | `termination.spec.ts:31`·`:42`·`:61`·`:75`, `attach.spec` A3 가·나·다(5초), `embedded.spec.ts:148` |
+| E7 | PASS | `embedded.spec.ts:298`, 화면 1·3 |
+| E8 | PASS | `src/attach/attach.test.ts:101`, `README.md:40,114,127,131`, `docs/setup.md:113,117-118` |
+| V1 | PASS | E1~E8을 이번 실행 출력으로 |
+| V2 | PASS | K1 `abc`·K2 `xyz`·K3/K4 frontPid 그대로·`qq`가 주소창. 미뤘다 돌림 `embedded.spec.ts:240`: 복사본에서 미루기 지움 → `restorePending` Received false로 실패, 돌아왔을 때 되돌림 지움 → "돌아오면 미룬 되돌림을 한다"로 실패. 스위치는 환경 변수 없이 "testWindowFocus는 시험 전용이다"로 거절(`main.ts:333`, 실행 m4), 제어 HTTP로 열려 있지 않음 |
+| V3 | PASS | 증거 폴더 7장, 4상태 |
+| V4 | PASS | src 변경은 시험용 장치(스위치·진단 값). 스위치를 쓰지 않으면 `win.isFocused()` 그대로. 고치기 전 실패(m1·m2)·고친 뒤 통과 대비 |
+
+## 후속 (Minor, 게이트 아님 — 사람이 정함)
+- 시험용 환경 변수가 같은 워커의 뒤 spec 파일에도 남음(`embedded.spec.ts:9`, 그 명령을 보내는 곳이 없어 영향 없음)
+- 스위치를 "실제 값"으로 되돌리는 값이 없음(`ipc.ts:11`, 시험마다 앱을 새로 띄워 지금은 영향 없음)
+- 미뤄 둔 동안 `focusedSession`은 돌아올 곳을 보이게 되어 있어 그 단언은 늘 참(판별은 `restorePending`과 돌아온 뒤 단언) · `restorePending`이 `needsRestore()`와 합쳐지지 않은 날값
+- E6 "패널에서 사라짐"을 패널 화면이 아니라 세션 목록으로 봄
+- 고정 기다림(300ms, screens 600ms)·페이지 연결 주소 만들기 3곳 중복·K3가 늦은 활성화를 기다리지 않음·한글 입력기 켜짐 때 `keystroke` 한글 입력 가능·권한 오류 판별의 'not allowed'가 넓음
