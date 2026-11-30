@@ -641,7 +641,7 @@ function taskGoalDoc(id, route, cfg) {
   return f && /\.md$/.test(f) && exists(P(f)) ? f : goalDocPath(route, cfg);
 }
 /** 이름은 기준처럼 보여도 기준이 아니라고 밝힌 머리(예: "상한 (완료 기준이 아니다)", "요구사항이 아닌 것", "Out of scope") */
-const NOT_CRITERIA = /(기준|요구사항|인수 사례)\S*\s*(아니|아닌|아님)|비목표|non-?goals?|out[- ]of[- ]scope|not (in scope|part of|acceptance|criteria|requirements)/i;
+const NOT_CRITERIA = /(기준|요구사항|인수 사례)(은|는|이|가)?\s*(아니|아닌|아님)|out[- ]of[- ]scope|not (in scope|part of|acceptance|criteria|requirements)/i;
 function criteriaCount(id, route, cfg) {
   const lines = readText(P(taskGoalDoc(id, route, cfg))).split(/\r?\n/);
   // 이름이 맞는 머리(어느 수준이든)부터 같거나 높은 수준의 다음 머리 전까지가 그 절이다(### 하위 절 포함, 단 기준이 아니라고 밝힌 하위 절은 뺀다).
@@ -652,8 +652,8 @@ function criteriaCount(id, route, cfg) {
   let skip = null; // 기준 절 안에서 기준이 아니라고 밝힌 하위 절의 수준
   let fence = null; // 열린 코드 블록의 표시(``` 또는 ~~~, 3개 이상). 같은 글자로 같거나 더 긴 줄이 닫는다
   lines.forEach((l, i) => {
-    // CommonMark: 들여쓰기 3칸까지, 백틱 블록의 정보 문자열에는 백틱이 없다(한 줄 안의 ```코드```는 블록이 아니다)
-    const f = l.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    // 백틱 블록의 정보 문자열에는 백틱이 없다(한 줄 안의 ```코드```는 블록이 아니다). 목록 안에 들여 쓴 블록도 블록이다
+    const f = l.match(/^\s*(`{3,}|~{3,})(.*)$/);
     if (f && (fence !== null || f[1][0] !== '`' || !f[2].includes('`'))) {
       if (fence === null) { fence = f[1]; return; }
       if (f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim()) { fence = null; return; }
@@ -952,13 +952,14 @@ function cmdAnalyze(args, { quiet = false } = {}) {
   phases.push(...Object.values(phaseAgg));
   // AI 작업 시간 vs 사람 대기: prompt→turn = AI, turn→다음 prompt = 사람
   let ai = 0, wait = 0;
-  const isHumanPrompt = (x) => x.type === 'prompt' && !/^\s*<task-notification>/.test(x.data.text || '');
+  let lastTurn = null, lastHuman = -Infinity;
   for (let k = 0; k < inTime.length; k++) {
     const e = inTime[k];
     // AI: 프롬프트 → 같은 세션의 다음 턴. 턴 없이 같은 세션의 다음 프롬프트가 오면(끊김) 거기서 끝나고,
-    // 둘 다 없으면(세션이 끊김) 그만둔 시각 또는 마지막 활동까지. 사람 대기: 턴 → 같은 세션의 다음 프롬프트(자리 비움 포함)
+    // 둘 다 없으면(세션이 끊김) 그 세션의 마지막 활동(그만둔 작업이면 그만둔 시각)까지.
     if (e.type === 'prompt') {
-      let end = Number.isFinite(cutAt) ? cutAt : lastTs;
+      const own = timed.filter((x) => x.session_id === e.session_id);
+      let end = Number.isFinite(cutAt) ? cutAt : (own.length ? ms(own[own.length - 1].ts) : ms(e.ts));
       for (let j = k + 1; j < inTime.length; j++) {
         const x = inTime[j];
         if (x.session_id !== e.session_id) continue;
@@ -966,11 +967,11 @@ function cmdAnalyze(args, { quiet = false } = {}) {
       }
       ai += activeMin(ms(e.ts), end) * 6e4;
     }
-    if (e.type === 'turn') {
-      for (let j = k + 1; j < inTime.length; j++) {
-        const x = inTime[j];
-        if (x.session_id === e.session_id && isHumanPrompt(x)) { wait += ms(x.ts) - ms(e.ts); break; }
-      }
+    if (e.type === 'turn') lastTurn = ms(e.ts);
+    if (e.type === 'prompt' && isHuman(e)) {
+      // 사람 대기: 사람 프롬프트마다 그 직전에 끝난 턴(세션 무관)부터. 앞의 사람 프롬프트보다 뒤의 턴만 센다(겹쳐 세지 않는다)
+      if (lastTurn !== null && lastTurn > lastHuman) wait += ms(e.ts) - lastTurn;
+      lastHuman = ms(e.ts);
     }
   }
 
