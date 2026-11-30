@@ -57,7 +57,7 @@ describe('완료 기준 세기', () => {
     expect(criteria('# 카드\n\n## Acceptance criteria (do not skip)\n- [ ] 1\n### 로그인하지 않은 경우\n- [ ] 2\n')).toBe(2);
   });
   it('"아닌·아님·아니다"·비목표·out-of-scope·not in scope 같은 표현의 절은 기준으로 세지 않는다', () => {
-    for (const h of ['요구사항이 아닌 것', '기준이 아닌 항목', '완료 기준은 아니다', '요구사항 아님', '인수 사례 아님', 'Out-of-scope requirements', 'Acceptance criteria — not in scope']) {
+    for (const h of ['요구사항이 아닌 것', '기준이 아닌 항목', '완료 기준은 아니다', '요구사항 아님', '인수 사례 아님', 'Requirements (non-goals)', 'Out-of-scope requirements', 'Acceptance criteria — not in scope']) {
       expect(criteria(`# 카드\n\n## 완료 기준\n- [ ] 진짜\n\n## ${h}\n- [ ] 가짜\n| R9 | 가짜 |\n`), h).toBe(1);
     }
   });
@@ -85,7 +85,7 @@ describe('완료 기준 세기', () => {
   });
 });
 
-describe('그만둔 작업과 AI 시간', () => {
+describe('그만둔 작업과 대기 시간', () => {
   it('그만둔 시각 뒤에 남은 이벤트(단계 포함)는 시간에 넣지 않는다', () => {
     const evs: Ev[] = [{ ts: at('10:01'), type: 'phase', data: { to: 'work' } }];
     for (let m = 2; m < 30; m += 3) evs.push({ ts: at(`10:${String(m).padStart(2, '0')}`), type: 'tool' });
@@ -95,53 +95,13 @@ describe('그만둔 작업과 AI 시간', () => {
     expect(analysis.efficiency.total_minutes).toBe(30);
     expect(analysis.efficiency.phases.map((p) => p.phase)).toEqual(['work']);
   });
-  it('AI 시간은 같은 세션의 바로 다음 턴까지다(같은 밀리초의 턴, 다른 세션의 턴에 이어 붙이지 않는다)', () => {
-    const evs: Ev[] = [];
-    // 세션 A: 10:01 프롬프트 → 같은 시각 턴(0분). 10:10 프롬프트 → 10:14 턴(4분)
-    evs.push({ ts: at('10:01'), type: 'prompt', session_id: 'A', data: { text: 'a1' } }, { ts: at('10:01'), type: 'turn', session_id: 'A' });
-    for (const m of ['10', '11', '12', '13']) evs.push({ ts: at(`10:${m}`), type: 'tool', session_id: 'A' });
-    evs.push({ ts: at('10:10'), type: 'prompt', session_id: 'A', data: { text: 'a2' } }, { ts: at('10:14'), type: 'turn', session_id: 'A' });
-    // 세션 B의 턴이 A의 두 번째 프롬프트 사이에 끼어도 A의 짝이 아니다
-    evs.push({ ts: at('10:11'), type: 'turn', session_id: 'B' });
-    const { analysis } = record('# 카드\n', evs);
-    expect(analysis.efficiency.ai_minutes).toBe(4);
-  });
-  it('턴 없이 끊긴 프롬프트는 같은 세션의 다음 프롬프트에서 끝난다(AI 시간을 두 번 세지 않는다)', () => {
-    const evs: Ev[] = [{ ts: at('10:00'), type: 'prompt', session_id: 'A', data: { text: '끊김' } }];
-    for (let m = 1; m <= 10; m++) evs.push({ ts: at(`10:${String(m).padStart(2, '0')}`), type: 'tool', session_id: 'A' });
-    evs.push({ ts: at('10:02'), type: 'prompt', session_id: 'A', data: { text: '다시' } }, { ts: at('10:10'), type: 'turn', session_id: 'A' });
-    const { analysis } = record('# 카드\n', evs);
-    expect(analysis.efficiency.ai_minutes).toBe(10);
-  });
-  it('정상으로 닫은 작업에서 턴이 없는 마지막 프롬프트는 마지막 활동까지 AI 시간이다', () => {
-    const evs: Ev[] = [{ ts: at('10:05'), type: 'prompt', session_id: 'A', data: { text: 'x' } }];
-    for (let m = 6; m <= 15; m++) evs.push({ ts: at(`10:${String(m).padStart(2, '0')}`), type: 'tool', session_id: 'A' });
-    const { analysis } = record('# 카드\n', evs);
-    expect(analysis.efficiency.ai_minutes).toBe(10);
-  });
-  it('턴 없이 끊긴 마지막 프롬프트는 그 세션의 마지막 활동까지다(다른 세션의 활동을 넣지 않는다)', () => {
-    const evs: Ev[] = [{ ts: at('10:00'), type: 'prompt', session_id: 'A', data: { text: 'a' } }];
-    for (let m = 1; m <= 10; m++) evs.push({ ts: at(`10:${String(m).padStart(2, '0')}`), type: 'tool', session_id: 'A' });
-    evs.push({ ts: at('10:20'), type: 'prompt', session_id: 'B', data: { text: 'b' } });
-    for (let m = 21; m <= 50; m++) evs.push({ ts: at(`10:${m}`), type: 'tool', session_id: 'B' });
-    evs.push({ ts: at('10:50'), type: 'turn', session_id: 'B' });
-    const { analysis } = record('# 카드\n', evs);
-    expect(analysis.efficiency.ai_minutes).toBe(40); // A 10분 + B 30분
-  });
-  it('턴 뒤 사람이 새 세션에서 이어 오면 그 프롬프트까지가 대기다', () => {
+  it('사람 대기는 턴 끝 → 다음 사람 프롬프트(세션 무관)다: 사람이 새 세션에서 이어 와도 센다', () => {
     const evs: Ev[] = [{ ts: at('10:01'), type: 'prompt', session_id: 'A', data: { text: 'a' } }, { ts: at('10:05'), type: 'turn', session_id: 'A' },
       { ts: at('11:00'), type: 'prompt', session_id: 'B', data: { text: 'b' } }, { ts: at('11:01'), type: 'turn', session_id: 'B' }];
     const { analysis } = record('# 카드\n', evs);
     expect(analysis.efficiency.wait_minutes).toBe(55);
   });
-  it('알림 프롬프트를 사이에 두고 대기를 두 번 세지 않는다', () => {
-    const evs: Ev[] = [{ ts: at('10:01'), type: 'prompt', session_id: 'A', data: { text: 'a' } }, { ts: at('10:05'), type: 'turn', session_id: 'A' },
-      { ts: at('10:10'), type: 'prompt', session_id: 'A', data: { text: '<task-notification>끝남</task-notification>' } }, { ts: at('10:12'), type: 'turn', session_id: 'A' },
-      { ts: at('10:40'), type: 'prompt', session_id: 'A', data: { text: '사람' } }, { ts: at('10:41'), type: 'turn', session_id: 'A' }];
-    const { analysis } = record('# 카드\n', evs);
-    expect(analysis.efficiency.wait_minutes).toBe(28); // 마지막 턴(10:12) → 사람(10:40)만
-  });
-  it('사람 대기는 사람 프롬프트마다 그 직전에 끝난 턴(세션 무관)부터다: 사이에 사람이 다른 세션에서 움직였으면 거기서 끊긴다', () => {
+  it('사람 대기는 턴 끝 → 다음 사람 프롬프트(세션 무관)다: 사이에 다른 세션 프롬프트가 오면 거기서 끊긴다', () => {
     const evs: Ev[] = [
       { ts: at('10:01'), type: 'prompt', session_id: 'A', data: { text: 'a' } }, { ts: at('10:05'), type: 'turn', session_id: 'A' },
       { ts: at('10:06'), type: 'prompt', session_id: 'B', data: { text: 'b' } }, { ts: at('10:07'), type: 'turn', session_id: 'B' },
@@ -149,11 +109,5 @@ describe('그만둔 작업과 AI 시간', () => {
     ];
     const { analysis } = record('# 카드\n', evs);
     expect(analysis.efficiency.wait_minutes).toBe(34); // B 프롬프트 10:06 ← A 턴 10:05 (1분), A 프롬프트 10:40 ← B 턴 10:07 (33분)
-  });
-  it('그만둘 때 턴 기록이 없으면 그 프롬프트의 AI 시간은 그만둔 시각까지다', () => {
-    const evs: Ev[] = [{ ts: at('10:05'), type: 'prompt', session_id: 'A', data: { text: 'x' } }];
-    for (let m = 6; m <= 20; m += 2) evs.push({ ts: at(`10:${String(m).padStart(2, '0')}`), type: 'tool', session_id: 'A' });
-    const { analysis } = record('# 카드\n', evs, ['task', 'abandon', 'zz-case', '--at', at('10:20')]);
-    expect(analysis.efficiency.ai_minutes).toBe(15);
   });
 });

@@ -950,31 +950,14 @@ function cmdAnalyze(args, { quiet = false } = {}) {
     p.entries++;
   });
   phases.push(...Object.values(phaseAgg));
-  // AI 작업 시간 vs 사람 대기: prompt→turn = AI, turn→다음 prompt = 사람
+  // AI 작업 시간 vs 사람 대기: prompt→turn = AI, turn→다음 prompt = 사람. 그만둔 작업은 그만둔 시각까지의 이벤트만 본다(inTime)
   let ai = 0, wait = 0;
-  let lastTurn = null, lastHuman = -Infinity;
   for (let k = 0; k < inTime.length; k++) {
     const e = inTime[k];
-    // AI: 프롬프트 → 같은 세션의 다음 턴. 턴 없이 같은 세션의 다음 프롬프트가 오면(끊김) 거기서 끝나고,
-    // 둘 다 없으면(세션이 끊김) 그 세션의 마지막 활동(그만둔 작업이면 그만둔 시각)까지.
-    if (e.type === 'prompt') {
-      const own = timed.filter((x) => x.session_id === e.session_id);
-      let end = Number.isFinite(cutAt) ? cutAt : (own.length ? ms(own[own.length - 1].ts) : ms(e.ts));
-      for (let j = k + 1; j < inTime.length; j++) {
-        const x = inTime[j];
-        if (x.session_id !== e.session_id) continue;
-        if (x.type === 'turn' || x.type === 'prompt') { end = ms(x.ts); break; }
-      }
-      ai += activeMin(ms(e.ts), end) * 6e4;
-    }
-    if (e.type === 'turn') lastTurn = ms(e.ts);
-    if (e.type === 'prompt' && isHuman(e)) {
-      // 사람 대기: 사람 프롬프트마다 그 직전에 끝난 턴(세션 무관)부터. 앞의 사람 프롬프트보다 뒤의 턴만 센다(겹쳐 세지 않는다)
-      if (lastTurn !== null && lastTurn > lastHuman) wait += ms(e.ts) - lastTurn;
-      lastHuman = ms(e.ts);
-    }
+    // AI 시간은 실작업(5분 넘는 빈 시간 제외), 사람 대기는 턴 끝 → 다음 프롬프트 (자리 비움 포함)
+    if (e.type === 'prompt') { const t = inTime.slice(k + 1).find((x) => x.type === 'turn'); if (t) ai += activeMin(ms(e.ts), ms(t.ts)) * 6e4; }
+    if (e.type === 'turn') { const p = inTime.slice(k + 1).find((x) => x.type === 'prompt' && !/^\s*<task-notification>/.test(x.data.text || '')); if (p) wait += ms(p.ts) - ms(e.ts); }
   }
-
   const bgUsage = allEvents.filter((e) => e.type === 'usage' && bg.has(e.data.session)).reduce((s, e) => s + (e.data.input || 0) + (e.data.output || 0) + (e.data.cache_write || 0), 0);
   const usage = events.filter((e) => e.type === 'usage' && !bg.has(e.data.session)).reduce((s, e) => ({ input: s.input + (e.data.input || 0), output: s.output + (e.data.output || 0), cache_read: s.cache_read + (e.data.cache_read || 0), cache_write: s.cache_write + (e.data.cache_write || 0) }), { input: 0, output: 0, cache_read: 0, cache_write: 0 });
   const tokens = usage.input + usage.output + usage.cache_write;
