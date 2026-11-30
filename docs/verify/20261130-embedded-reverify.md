@@ -1,0 +1,47 @@
+# 검증: 20261130-embedded-reverify (1회차, 커밋 5b00670)
+검증자: reviewer(새 서브에이전트, 쓰기 도구 없어 보고를 그대로 옮김) + `/code-review`(487541f..5b00670)
+
+## 실행한 명령 (reviewer)
+- `npm run lint` 0 · `npm test` 0(단위 372/372, E2E 177/177) · 관련 E2E 10개 파일 74 통과 · `npx playwright test -c playwright.realkeys.config.ts` 4/4(권한 오류 없음)
+- 저장소 밖 스크래치 시험 RV-E6·RV-K4·RV-E3bg 통과
+
+## 기준별 판정
+| # | 판정 | 근거 |
+|---|---|---|
+| E1 | PASS | `tests/e2e/embedded.spec.ts:40-45` listWindows `[{kind:'human'}]`·sessionIds [A,B]·패널 DOM [A,B] |
+| E2 | PASS | `embedded.spec.ts:47-86`, `:115-120`, V3 2번 |
+| E3 잠금·분리 | PASS | `embedded.spec.ts:88-121`, `inputLock.spec.ts` A1·A2·A3·A6 |
+| E3 포커스(ADR-0009 3-1) | PASS(직접 확인) | E2E `embedded.spec.ts:160-235`, K1·K2. 창이 앞에 없을 때 경로는 RV-E3bg: Finder 앞 → bringToFront → `{"off":1,"wf":false,"frontIsApp":false}`, 돌아와 실제 `zz` → `{"addr":"zz","agent":""}` |
+| E4 | PASS | `embedded.spec.ts:237-272`, `compat.spec.ts:16`, `compatExtended.spec.ts:32-46` |
+| E5 | PASS | 전체 통과(isolation R5·R6, formGate R12, downloadGate:56) |
+| E6 | PASS(패널은 직접 확인) | `termination.spec.ts:42-59`, `attach.spec.ts:71-80`, RV-E6(패널 DOM에서 A 빠짐, "에이전트 세션 없음") |
+| E7 | PASS | `embedded.spec.ts:274-287`, V3 1·3번 |
+| E8 | PASS | `src/attach/guideDocs.test.ts:9-15`, `src/attach/attach.test.ts:101` |
+| V1 | PASS | E1~E8 |
+| V2 | **FAIL(Major)** | 아래 Major 1·2 |
+| V3 | PASS(Minor) | 4상태 있음. CDP 앱 화면 캡처는 기준에 맞음 |
+| V4 | 해당 없음 | src 변경 없음 |
+
+## 이번 변경 안의 문제
+**Major**
+1. (reviewer) 창이 앞에 없을 때 미뤘다 돌리는 경로를 커밋된 시험이 macOS에서 돌리지 않는다: `embedded.spec.ts:227-233`은 `if (!before)`라 macOS(시작 때 앞에 있음)에서 건너뛰고, K3는 bringToFront가 없어 세션 탭이 포커스를 받지 않으며(RV-K4 offscreenFocusCount 0) 돌아온 뒤 키 입력도 보지 않는다
+2. (code-review) K1·K2의 `agentGrabsFocus`가 세션 탭이 실제로 포커스를 받았는지 단언하지 않는다(고정 800ms 기다림 뒤 입력칸이 없으면 오류가 삼켜지고 헛통과)
+
+**Minor(같이 고침)**
+- (code-review) 문서의 실제 키 명령에 build가 없다(옛 dist로 시험) · spec 표가 V2 뒤 문단으로 끊김 · 옛 권한 이름("손쉬운 사용")이 config·spec에 남음 · `typeKeys`가 모든 오류를 권한 문제로 안내, 문자열 이스케이프 없음 · `embedded.spec.ts` 머리 주석의 E1 위치 · 고정 sleep
+- (reviewer) realkeys 명령이 증거 스크린샷을 덮어씀 · V3 1·4번(내 탭)에 왼쪽 탭 사진 없음
+
+**후속(고치지 않음, 사람이 정함)**
+- E6 패널 DOM 단언이 커밋된 시험에 없음(reviewer 직접 확인으로 PASS) · 페이지 WebSocket 주소 만들기 중복(helper로)
+
+## 1회차 뒤 고침 (수행 쪽 기록, 2회차 검증자가 다시 판정한다)
+- K1·K2: 세션 탭이 실제로 포커스를 받았는지(`offscreenFocusCount` 늘어남)와 돌아온 포커스(`focusedSession` null)를 기다려 단언, 고정 sleep을 조건 기다림으로
+- K4 새로: 다른 앱(Finder)이 앞 → 세션이 bringToFront로 포커스를 가져감 → 앱 창이 앞으로 오지 않음(frontPid, windowFocused false) → 사람이 앱으로 돌아와 실제 키 `qq` → 주소창에 들어가고 세션 탭엔 없음
+- 일부러 깨뜨린 결과(`src/browser/humanWindow.ts`, 매번 되돌림):
+  - 변이1 되돌림 끔(`restoreFocus()` 지움) → K1·K2 실패("포커스가 사람 쪽으로 돌아옴" 기다림 실패), K3·K4 통과
+  - 변이2 미루기 끔(창이 앞에 없어도 바로 focus) → 4개 모두 통과
+  - 변이3 돌아왔을 때 미룬 되돌림 안 함(`win.on('focus')` 지움) → 4개 모두 통과
+  - 뜻: 이 Mac(macOS 27.2.1)에서는 다른 앱이 앞에 있는 동안 세션 탭이 포커스 이벤트를 받아도 실제 키 입력을 가져가지 못하고(변이1에서도 K4의 `qq`가 주소창으로 감), `webContents.focus()`가 창을 앞으로 끌어오지도 않았다. 미루기 장치가 막는 위험(ADR-0009 3-1, Linux에서 재현)은 이 Mac에서 사람에게 보이지 않아, 그 장치의 고장은 macOS 실제 키 시험으로 잡을 수 없다. 사람에게 보이는 약속(끌어오지 않음, 돌아와 친 키는 사람 쪽)은 K4가 본다
+- `npm run test:realkeys`(build 포함) 추가, 상태별 화면은 `npm run screens:embedded`로만 증거 폴더에 쓰고 기본은 test-results(덮어쓰기 막음), 내 탭 상태 1·4에 왼쪽 탭 사진 더함
+- 문서: spec 표 끊김 고침, 권한 이름을 "기기 제어 및 데이터 접근(macOS 26까지 손쉬운 사용)"으로 통일, `embedded.spec.ts` 머리 주석의 E1 위치, CLAUDE.md 명령
+- 확인: `npm run lint` 0, `npm test` 0(단위 372/372, E2E 177/177), `npm run test:realkeys` 4/4

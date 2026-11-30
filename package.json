@@ -16,6 +16,8 @@
     "test": "npm run build && { vitest run; u=$?; playwright test; e=$?; exit $(( u || e )); }",
     "test:e2e": "npm run build && playwright test",
     "dist": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && npm run build && electron-builder --mac dmg --arm64 --publish never",
+    "test:realkeys": "npm run build && playwright test -c playwright.realkeys.config.ts tests/realkeys/realKeys.spec.ts",
+    "screens:embedded": "npm run build && AB_SCREENS_OUT=docs/verify/screenshots/20261130-embedded-reverify playwright test -c playwright.realkeys.config.ts tests/realkeys/screens.spec.ts",
     "test:dist": "npm run dist && playwright test -c playwright.dist.config.ts"
   },
   "dependencies": {

@@ -3,11 +3,12 @@
 import { test } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { launch, createSession, humanUi, evaluate, shown, waitFor, CdpClient } from '../e2e/helpers';
+import { launch, createSession, humanUi, evaluate, shown, targets, waitFor, CdpClient } from '../e2e/helpers';
 import { startTestServer, type TestServer } from '../fixtures/server';
 import type { RunningApp } from '../../src/launcher/app';
 
-const OUT = join(__dirname, '..', '..', 'docs', 'verify', 'screenshots', '20261130-embedded-reverify');
+// 기본은 test-results 아래에 찍는다(커밋된 증거를 덮어쓰지 않게). 증거를 다시 찍을 때만 `npm run screens:embedded`가 AB_SCREENS_OUT으로 증거 폴더를 준다
+const OUT = process.env.AB_SCREENS_OUT ?? join(__dirname, '..', '..', 'test-results', 'screens-embedded');
 let server: TestServer;
 let app: RunningApp;
 test.beforeEach(async () => { server = await startTestServer(); app = await launch({ hidden: false }); mkdirSync(OUT, { recursive: true }); });
@@ -30,6 +31,8 @@ test('S1: 상태별 화면 4가지', async () => {
   await waitFor(async () => (await ui<string>(`document.querySelector('#address').value`)) === `${server.base}/a`, '내 탭 이동');
   await settle();
   await shot(uiId, '1-세션-없음-창UI.png');
+  const mineA = await waitFor(async () => (await targets(app)).find((t) => t.type === 'page' && t.url === `${server.base}/a`), '내 탭');
+  await shot(mineA.targetId, '1-세션-없음-왼쪽탭(내 탭).png');
   // 2) 세션 A를 보는 중
   const a = await createSession(app);
   const [first] = (await (await fetch(a.browserUrl + 'json/list')).json()) as { id: string }[];
@@ -54,4 +57,5 @@ test('S1: 상태별 화면 4가지', async () => {
   await waitFor(async () => (await shown(app)).view === 'human', '내 탭으로');
   await settle();
   await shot(uiId, '4-내-탭-창UI.png');
+  await shot(mineA.targetId, '4-내-탭-왼쪽탭.png');
 });

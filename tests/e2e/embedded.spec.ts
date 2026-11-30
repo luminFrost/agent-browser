@@ -1,4 +1,4 @@
-// spec-embedded-sessions: 에이전트 세션의 탭을 사람 창 안에서 본다(E2·E3·E4·E7). E1은 control.spec, E6은 termination.spec.
+// spec-embedded-sessions: 에이전트 세션의 탭을 사람 창 안에서 본다(E1·E2·E3·E4·E7). E1의 세션 하나 경우는 control.spec, E6은 termination.spec. 실제 OS 키 입력은 tests/realkeys(npm run test:realkeys).
 import { test, expect, chromium, type Browser } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { launch, createSession, humanUi, evaluate, shown, targets, waitFor, sessionIds, CdpClient, type SessionInfo } from './helpers';
