@@ -605,13 +605,21 @@ function goalDocPath(route, cfg) {
   if (route === 'standard') return cfg.purpose === 'analyze' ? 'docs/question.md' : 'docs/spec.md';
   return null;
 }
+/** 작업의 목표 문서: 표준 경로면 plan 게이트 증거가 가리키는 파일(작업별 spec), 없으면 기본 경로(I-022) */
+function taskGoalDoc(id, route, cfg) {
+  if (route !== 'standard') return `.aif/tasks/${id}/card.md`;
+  let ev = null;
+  try { ev = readEvents(id).filter((e) => e.type === 'gate' && e.data && e.data.phase === 'plan' && e.data.result === 'pass').pop(); } catch { /* 기록 없음 */ }
+  const f = ev && typeof ev.data.evidence === 'string' ? ev.data.evidence.trim() : '';
+  return f && /\.md$/.test(f) && exists(P(f)) ? f : goalDocPath(route, cfg);
+}
 function criteriaCount(id, route, cfg) {
-  const f = route === 'standard' ? P(goalDocPath(route, cfg)) : path.join(taskDir(id), 'card.md');
+  const f = P(taskGoalDoc(id, route, cfg));
   const t = readText(f);
-  const m = t.split(/\n(?=#+\s)/).find((s) => /완료 기준|인수 사례|요구사항|Acceptance/i.test(s.split('\n')[0]));
+  const m = t.split(/\n(?=#+\s|완료 기준\s*:)/).find((s) => /완료 기준|인수 사례|요구사항|Acceptance/i.test(s.split('\n')[0]));
   if (!m) return 0;
   // 체크박스 줄, 또는 표의 "| R1 |" 같은 요구사항 줄
-  return (m.match(/^\s*- \[[ xX]\]/gm) || []).length + (m.match(/^\|\s*R\d+\s*\|/gm) || []).length;
+  return (m.match(/^\s*- \[[ xX]\]/gm) || []).length + (m.match(/^\|\s*[A-Z]{1,3}\d+[a-z]?\s*\|/gm) || []).length;
 }
 
 function deriveActivities(events, judg, cfg) {
@@ -914,7 +922,7 @@ function cmdAnalyze(args, { quiet = false } = {}) {
   let rework = null;
   if (deliverAt) {
     const log = git(['log', `--since=${new Date(deliverAt.t).toISOString()}`, `--until=${new Date(deliverAt.t + 7 * 864e5).toISOString()}`, '--format=%s%x1f%B%x1e']) || '';
-    rework = log.split('\x1e').filter((s) => s.trim()).filter((s) => { const [subj, body] = s.split('\x1f'); return /^(fix|revert|hotfix)/i.test(subj.trim()) && new RegExp(`Task:\\s*${id}\\b`).test(body); }).length;
+    rework = log.split('\x1e').filter((s) => s.trim()).filter((s) => { const [subj, body] = s.split('\x1f'); return /^(fix|revert|hotfix)/i.test(subj.trim()) && new RegExp(`^Task:\\s*${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm').test(body); }).length;
   }
   const comp = {
     criteria: criteriaCount(id, route, cfg),
@@ -930,19 +938,19 @@ function cmdAnalyze(args, { quiet = false } = {}) {
   const viol = rules.filter((r) => r.status === 'violated');
   const vRules = viol.length >= 2 ? '문제' : viol.length === 1 ? '주의' : '정상';
   let vEff = '정상';
-  if (eff.verify_attempts >= 2 || eff.routed_up || eff.decisions_after_approval > 0 || (eff.intervention_rate !== null && eff.intervention_rate > 0.3)) vEff = '주의';
+  if ((eff.verify_fail_rounds || 0) >= 1 || eff.routed_up || eff.decisions_after_approval > 0 || (eff.intervention_rate !== null && eff.intervention_rate > 0.3)) vEff = '주의';
   // 기대 대비: 규모의 기대 시간·토큰을 1.5배 넘으면 문제, 넘기만 하면 주의
   const bud = eff.budget || {};
   eff.budget_ratio = { minutes: bud.minutes ? Math.round(eff.active_minutes / bud.minutes * 100) / 100 : null, tokens: bud.tokens ? Math.round(eff.tokens_total / bud.tokens * 100) / 100 : null };
   eff.over_budget = [eff.budget_ratio.minutes, eff.budget_ratio.tokens].some((r) => r !== null && r > 1.5);
   if ([eff.budget_ratio.minutes, eff.budget_ratio.tokens].some((r) => r !== null && r > 1) && vEff === '정상') vEff = '주의';
-  if (eff.verify_attempts >= 3 || eff.over_limit || eff.over_budget) vEff = '문제';
+  if ((eff.verify_fail_rounds || 0) >= 2 || eff.over_limit || eff.over_budget) vEff = '문제';
   let vComp = '정상';
   if (comp.first_verify === 'fail') vComp = '주의';
   if ((comp.false_done || 0) > 0 || (comp.rework_after_deliver || 0) > 0 || comp.verify_result === 'fail') vComp = '문제';
 
   // AI 판정 후보
-  const cand = { task: id, goal_doc: route === 'standard' ? goalDocPath(route, cfg) : `.aif/tasks/${id}/card.md`, prompts: [], claims: [], causes: [], causes_context: [] };
+  const cand = { task: id, goal_doc: taskGoalDoc(id, route, cfg), prompts: [], claims: [], causes: [], causes_context: [] };
   let turn = 0;
   for (const e of events) {
     if (e.type === 'prompt') { turn++; if (isHuman(e)) cand.prompts.push({ candidate_id: 'p-' + turn, turn, ts: e.ts, phase: e.phase, text: e.data.text }); }
@@ -1141,7 +1149,7 @@ const VERDICT_KO = { rules: '규칙', efficiency: '효율', quality: '완성도'
 function goalDocOf(id, a) {
   const card = path.join('.aif/tasks', id, 'card.md');
   if (exists(P(card))) return card;
-  const g = a && a.route === 'standard' ? goalDocPath('standard', config()) : null;
+  const g = a && a.route === 'standard' ? taskGoalDoc(id, 'standard', config()) : null;
   return g && exists(P(g)) ? g : null;
 }
 function strengthOf(goal) {
