@@ -486,7 +486,7 @@ function harvestOne(sessionId, transcript, { refresh = true } = {}) {
   const refreshed = new Set();
   for (const id of exists(tasksDir) ? fs.readdirSync(tasksDir) : []) {
     const all = readEvents(id);
-    const evs = all.filter((e) => e.session_id === sessionId && e.type !== 'usage');
+    const evs = all.filter((e) => e.session_id === sessionId && isActivity(e));
     if (!evs.length) continue;
     // 세션이 길게 이어지면(압축·재개) 한 번 센 뒤에도 토큰이 늘어난다: 이미 센 만큼을 빼고 늘어난 만큼만 더한다
     const had = { input: 0, output: 0, cache_read: 0, cache_write: 0, requests: 0 };
@@ -641,13 +641,28 @@ function taskGoalDoc(id, route, cfg) {
   return f && /\.md$/.test(f) && exists(P(f)) ? f : goalDocPath(route, cfg);
 }
 function criteriaCount(id, route, cfg) {
-  const f = P(taskGoalDoc(id, route, cfg));
-  const t = readText(f);
-  // 체크박스 줄, 또는 표의 "| R1 |"·"| U1 |" 같은 요구사항 줄. 절은 #·## 머리나 "완료 기준:" 줄에서 나누고(### 하위 절은 위 절에 든다),
-  // 이름이 맞는 절을 모두 더한다(나눈 절은 겹치지 않는다)
-  const count = (m) => (m.match(/^\s*- \[[ xX]\]/gm) || []).length + (m.match(/^\|\s*[A-Z]{1,3}\d+[a-z]?\s*\|/gm) || []).length;
-  const parts = t.split(/\n(?=#{1,2}\s|완료 기준\s*:)/).filter((s) => /완료 기준|인수 사례|요구사항|Acceptance/i.test(s.split('\n')[0]));
-  return parts.reduce((s, m) => s + count(m), 0);
+  const lines = readText(P(taskGoalDoc(id, route, cfg))).split('\n');
+  // 이름이 맞는 머리(어느 수준이든)부터 같거나 높은 수준의 다음 머리 전까지가 그 절이다(### 하위 절 포함).
+  // "완료 기준:" 일반 줄은 다음 머리 전까지. "…아니다"가 붙은 머리(예: 상한 (완료 기준이 아니다))는 기준 절이 아니다
+  const NAME = /완료 기준|인수 사례|요구사항|Acceptance/i;
+  const boxes = new Set(), ids = new Set();
+  let level = null; // 지금 기준 절 안이면 그 머리 수준(일반 줄로 시작했으면 99)
+  for (const l of lines) {
+    const h = l.match(/^(#+)\s+(.*)$/);
+    if (h) {
+      const lv = h[1].length;
+      if (level !== null && lv <= level) level = null;
+      if (level === null && NAME.test(h[2]) && !/아니다/.test(h[2])) level = lv;
+      continue;
+    }
+    if (level === null && /^완료 기준\s*:/.test(l)) { level = 99; continue; }
+    if (level === null) continue;
+    const b = l.match(/^\s*- \[[ xX]\]\s*(.*)$/);
+    if (b) boxes.add(b[1].trim());
+    const r = l.match(/^\|\s*([A-Z]{1,3}\d+[a-z]?)\s*\|/);
+    if (r) ids.add(r[1]);
+  }
+  return boxes.size + ids.size;
 }
 
 function deriveActivities(events, judg, cfg) {
@@ -902,18 +917,20 @@ function cmdAnalyze(args, { quiet = false } = {}) {
   const humanPrompts = prompts.filter(isHuman);
   const corrections = acts.filter((a) => a.name === 'correction');
   const phases = [];
-  const phaseEvs = events.filter((e) => e.type === 'phase');
   const endEv = [...allEvents].reverse().find((e) => e.type === 'task.end');
-  // 그만둔 작업은 그만둔 시각(task.end)에서 자른다: 그 뒤에 남은 이벤트는 이 작업의 시간이 아니다
+  // 그만둔 작업은 그만둔 시각(task.end)에서 자른다: 그 뒤에 남은 이벤트는 이 작업의 시간이 아니다(단계·대기 시간 모두)
   const cutAt = endEv && endEv.data && endEv.data.abandoned ? ms(endEv.ts) : Infinity;
-  let timed = events.filter((e) => isActivity(e) && ms(e.ts) <= cutAt);
-  if (!timed.length) timed = events.length ? events : allEvents; // 활동 이벤트가 하나도 없으면 있는 것으로라도 계산한다
-  const lastTs = ms(timed[timed.length - 1].ts);
+  const inTime = events.filter((e) => ms(e.ts) <= cutAt);
+  const phaseEvs = inTime.filter((e) => e.type === 'phase');
+  const timed = inTime.filter(isActivity);
+  // 활동 이벤트가 하나도 없으면 시간은 0으로 둔다(빼기로 한 기록으로 시간을 만들지 않는다)
+  const firstTs = timed.length ? ms(timed[0].ts) : ms((events[0] || allEvents[0]).ts);
+  const lastTs = timed.length ? ms(timed[timed.length - 1].ts) : firstTs;
   // 실작업 시간: 이벤트 사이 간격 중 5분 이하만 더한다 (자리 비움·절전 제외)
   const activeMin = (a, b) => { let sum = 0; let prev = null; for (const e of timed) { const t = ms(e.ts); if (t < a || t > b) continue; if (prev !== null && t - prev <= 5 * 6e4) sum += t - prev; prev = t; } return Math.round(sum / 6e4 * 10) / 10; };
   const phaseAgg = {};
   phaseEvs.forEach((e, k) => {
-    const end = k + 1 < phaseEvs.length ? ms(phaseEvs[k + 1].ts) : lastTs;
+    const end = Math.max(ms(e.ts), k + 1 < phaseEvs.length ? ms(phaseEvs[k + 1].ts) : lastTs);
     const p = (phaseAgg[e.data.to] = phaseAgg[e.data.to] || { phase: e.data.to, start: e.ts, minutes: 0, wall_minutes: 0, entries: 0 });
     p.minutes = Math.round((p.minutes + activeMin(ms(e.ts), end)) * 10) / 10;
     p.wall_minutes = Math.round((p.wall_minutes + (end - ms(e.ts)) / 6e4) * 10) / 10;
@@ -922,18 +939,18 @@ function cmdAnalyze(args, { quiet = false } = {}) {
   phases.push(...Object.values(phaseAgg));
   // AI 작업 시간 vs 사람 대기: prompt→turn = AI, turn→다음 prompt = 사람
   let ai = 0, wait = 0;
-  for (let k = 0; k < events.length; k++) {
-    const e = events[k];
+  for (let k = 0; k < inTime.length; k++) {
+    const e = inTime[k];
     // AI 시간은 실작업(5분 넘는 빈 시간 제외), 사람 대기는 턴 끝 → 다음 프롬프트 (자리 비움 포함)
-    if (e.type === 'prompt') { const t = events.slice(k + 1).find((x) => x.type === 'turn'); if (t) ai += activeMin(ms(e.ts), ms(t.ts)) * 6e4; }
-    if (e.type === 'turn') { const p = events.slice(k + 1).find((x) => x.type === 'prompt' && !/^\s*<task-notification>/.test(x.data.text || '')); if (p) wait += ms(p.ts) - ms(e.ts); }
+    if (e.type === 'prompt') { const t = inTime.slice(k + 1).find((x) => x.type === 'turn'); if (t) ai += activeMin(ms(e.ts), ms(t.ts)) * 6e4; }
+    if (e.type === 'turn') { const p = inTime.slice(k + 1).find((x) => x.type === 'prompt' && !/^\s*<task-notification>/.test(x.data.text || '')); if (p) wait += ms(p.ts) - ms(e.ts); }
   }
   const bgUsage = allEvents.filter((e) => e.type === 'usage' && bg.has(e.data.session)).reduce((s, e) => s + (e.data.input || 0) + (e.data.output || 0) + (e.data.cache_write || 0), 0);
   const usage = events.filter((e) => e.type === 'usage' && !bg.has(e.data.session)).reduce((s, e) => ({ input: s.input + (e.data.input || 0), output: s.output + (e.data.output || 0), cache_read: s.cache_read + (e.data.cache_read || 0), cache_write: s.cache_write + (e.data.cache_write || 0) }), { input: 0, output: 0, cache_read: 0, cache_write: 0 });
   const tokens = usage.input + usage.output + usage.cache_write;
   const verifyGates = events.filter((e) => e.type === 'gate' && e.data.phase === 'verify');
   const limits = cfg.limits || {};
-  const totalMin = Math.round((lastTs - ms(timed[0].ts)) / 6e4);
+  const totalMin = Math.round((lastTs - firstTs) / 6e4);
   const eff = {
     human_prompts: humanPrompts.length,
     corrections: judg ? corrections.length : null,
