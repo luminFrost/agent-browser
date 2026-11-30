@@ -45,3 +45,37 @@
 - `npm run test:realkeys`(build 포함) 추가, 상태별 화면은 `npm run screens:embedded`로만 증거 폴더에 쓰고 기본은 test-results(덮어쓰기 막음), 내 탭 상태 1·4에 왼쪽 탭 사진 더함
 - 문서: spec 표 끊김 고침, 권한 이름을 "기기 제어 및 데이터 접근(macOS 26까지 손쉬운 사용)"으로 통일, `embedded.spec.ts` 머리 주석의 E1 위치, CLAUDE.md 명령
 - 확인: `npm run lint` 0, `npm test` 0(단위 372/372, E2E 177/177), `npm run test:realkeys` 4/4
+
+# 검증 2회차 (커밋 40a2521)
+검증자: 새 reviewer + 새 `/code-review`(487541f..40a2521). 앞 회차 판정은 넘기지 않음
+
+## 실행한 명령 (reviewer)
+- `npm run lint` 0 · `npm test` 0(단위 372/372, E2E 177/177) · `npm run test:realkeys` 4/4(권한 오류 없음) · screens.spec 1/1(test-results에, 증거 폴더 그대로) · 끝에 `git status` 깨끗
+
+## 기준별 판정
+| # | 판정 | 근거 |
+|---|---|---|
+| E1 | PASS | `embedded.spec.ts:40` |
+| E2 | PASS | `embedded.spec.ts:47`, `:71` |
+| E3 | PASS | `:88`, `:123`, 포커스 `:160`·`:183`·`:202`·`:222`, `inputLock.spec.ts:32`·`:54`, K1~K4 |
+| E4 | PASS | `embedded.spec.ts:237`, `attach.spec.ts:42` |
+| E5 | PASS | 전체 통과 |
+| E6 | PASS | `termination.spec.ts:42`, `watch.spec.ts:36`, `attach.spec.ts:71`, `embedded.spec.ts:145` |
+| E7 | PASS | `embedded.spec.ts:274`, 화면 1·3 |
+| E8 | PASS | `src/attach/guideDocs.test.ts`, `src/attach/attach.test.ts:101` |
+| V1 | PASS | 위 |
+| V2 | **FAIL(Major, 1회차와 같은 항목)** | 아래 |
+| V3 | PASS | 7장, 4상태 |
+| V4 | 해당 없음 | src 변경 없음 |
+
+## Major (1회차에 이어 두 번째)
+- 창이 앞에 없을 때 미뤘다 돌리는 코드(`src/browser/humanWindow.ts:216` 미루기, `:241` 돌아왔을 때 되돌림)가 망가져도 잡는 시험이 macOS에 없다. 복사본에서 미루기를 빼도(1.5초 더 기다린 뒤 frontPid를 보는 판 포함), 되돌림을 아예 빼도 K4는 통과. 이 Mac에서는 `webContents.focus()`가 창을 OS 앞으로 끌어오지 않고, 앱이 앞으로 오면 OS가 포커스를 창 UI로 돌려준다. ADR-0009 3-1의 근거 문장("macOS에서 창까지 앞으로 끌어온다")이 이 Mac에서 재현되지 않았다
+- code-review의 "창 활성화가 늦게 와서 못 잡았을 수 있다"는 reviewer의 1.5초 기다림 판으로 아니라고 확인됨
+
+## Minor (후속)
+- K1~K4의 "세션 탭엔 안 들어간다"는 입력 막기(`agentSession.ts:73`) 때문에 늘 참 — 판별은 사람 쪽 값이 한다
+- E6 붙이기 명령 끝남의 패널 DOM 단언 없음(세션 목록으로 봄) · `embedded.spec.ts:233` `if (!before)`
+- (code-review) 한글 입력기가 켜져 있으면 `keystroke "abc"`가 한글로 들어갈 수 있음 · 권한 오류 판별의 'not allowed'가 넓음 · K1의 CDP focus가 `humanFocus`를 바꾸지 않을 수 있음 · screens의 고정 600ms·2번 왼쪽 탭 로딩 기다림 없음 · 1·4번 왼쪽 탭 사진이 같은 바이트(왼쪽에 실제로 보이는지는 창 UI 사진과 `shownTab`이 증명) · 페이지 연결 주소 중복
+
+## 멈춤 (같은 항목 2회 연속 FAIL)
+원인 분류: **설계·정보 문제**. 지키려는 위험이 이 Mac(macOS 27.2.1)에서는 사람에게 일어나지 않아 실제 키 시험으로는 그 코드의 고장을 볼 수 없다. 사람 결정을 받는다
