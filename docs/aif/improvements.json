@@ -298,6 +298,36 @@
       "text": "효율 판정의 '검증 2회 이상이면 주의·3회 이상이면 문제'를 검증 시도 수가 아니라 FAIL 수로 센다(FAIL 없이 다시 검증한 S 작업이 주의로 나옴: approval-attention·release-v022)",
       "status": "approved",
       "decided": "2026-11-30T09:19:21.077+09:00"
+    },
+    {
+      "id": "I-031",
+      "created": "2026-11-30T10:28:56.961+09:00",
+      "task": "20261130-flaky-e2e-fix",
+      "scope": "project",
+      "cause": "impl",
+      "text": "출력·진단·로그를 남기는 기능의 시험은 이름표가 아니라 일부러 낸 표식 줄이 실제로 들어갔는지 보고, 담는 코드를 일부러 깨뜨려 시험이 실패하는지 확인한다(.claude/rules/aif/dev.md)",
+      "status": "done",
+      "decided": "2026-11-30T10:31:13.773+09:00"
+    },
+    {
+      "id": "I-032",
+      "created": "2026-11-30T10:28:57.074+09:00",
+      "task": "20261130-flaky-e2e-fix",
+      "scope": "framework",
+      "cause": "setting",
+      "text": "aif criteriaCount가 '#' 머리 절만 보아, 스타터 S 카드 양식('완료 기준:' 일반 줄 + '- [ ]')의 기준을 0개로 센다 → C-LIGHT-SCOPE 문구·장부의 완료 기준 수가 틀림. 일반 줄 '완료 기준:'도 절 시작으로 본다",
+      "status": "approved",
+      "decided": "2026-11-30T10:31:13.533+09:00"
+    },
+    {
+      "id": "I-033",
+      "created": "2026-11-30T10:28:57.185+09:00",
+      "task": "20261130-flaky-e2e-fix",
+      "scope": "framework",
+      "cause": "process",
+      "text": "C-LIGHT-SCOPE(가벼운 경로 커밋 하나)에 검증 FAIL 뒤 자동 수정 커밋을 어떻게 셀지 정한다: 자동 수정 1회가 허용되면 그 커밋은 따로 세거나, 수정 커밋을 고침 커밋에 합치라고 스킬에 적는다. S에서 docs/progress 커밋은 만들지 않는다(S는 커밋 메시지로 충분)를 work 스킬에 다시 강조",
+      "status": "approved",
+      "decided": "2026-11-30T10:31:13.650+09:00"
     }
   ]
 }
