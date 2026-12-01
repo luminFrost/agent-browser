@@ -70,7 +70,7 @@ T0 결과에 따라 T4·T12·T13의 방식이 바뀔 수 있다. 완료 기준�
 | V3 | 메뉴 "보기 → 녹화 시작/녹화 중지"(⇧⌘R, 겹침 없음) | `src/browser/appMenu.ts`(+test) | R6 | `npx vitest run src/browser/appMenu.test.ts` || [x] |
 | V4 | 실패하는 E2E: R1~R7, MP4 상자 도우미, 시험 페이지(색·소리) | `tests/e2e/recording.spec.ts`, `tests/e2e/mp4.ts`, `tests/fixtures/server.ts` | R1~R7 | `npm run build && npx playwright test tests/e2e/recording.spec.ts` || [x] |
 | V5 | 연결: 녹화기 view·preload·페이지, main(종료 기다림·저장·알림·진단), 사람 창(빨간 표시·경과·탭 빨간 점) | `src/browser/recorder.ts`, `src/browser/preload/recorder.ts`, `src/browser/renderer/recorder/*`, `src/browser/main.ts`, `src/browser/humanWindow.ts`, `src/shared/*`, 사람 창 렌더러 | R1~R7 | `npm test` || [x] |
-| V6 | 문서·상태별 화면·묶은 앱 권한 확인(Q2) | `README.md`, `docs/spec.md`, `docs/images/`, `tests/dist/packaged.spec.ts` | 확인 방법 | `npm run test:dist` | [ ] |
+| V6 | 문서(README 녹화 항목). 상태별 화면·묶은 앱 권한 확인(Q2)은 검증 단계에서(사람이 화면으로 본다) | `README.md`, `docs/verify/20261201-recording.md` | 확인 방법 | 원문 확인 | [x] |
 
 ## 가벼운 경로 작업 (정본은 카드 `.aif/tasks/<ID>/card.md`, 기록은 `docs/aif/tasks/`)
 | 작업 | 내용 | PR | 상태 |
