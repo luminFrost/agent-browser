@@ -348,7 +348,7 @@ if (process.platform === 'darwin') {
     await waitFor(async () => (await toast()) === '이 기기에서는 MP4로 녹화할 수 없습니다', '녹화할 수 없다는 알림');
     expect((await indicator()).shown).toBe(false);
     expect(await menuLabel('record'), '앱이 멈추지 않았다').toBe('녹화 시작');
-    expect(readdirSync(downloads), '파일·임시 파일 없음').toEqual([]);
+    expect(readdirSync(downloads), '파일 없음(빈 녹화 파일도 지운다)').toEqual([]);
     await go('/a'); // 그 뒤에도 탭을 다룰 수 있다
   });
 }

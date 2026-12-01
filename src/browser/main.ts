@@ -481,7 +481,7 @@ let systemEnding = false;
 app.on('before-quit', (e) => {
   const action = quitAction({ recording: recording?.active ?? false, state: recordingQuit, systemEnding });
   if (action === 'allow') {
-    if (systemEnding) recording?.stop(); // 막지 않고 멈추라고만 한다. 다 못 쓴 것은 임시 파일로 남는다
+    if (systemEnding) recording?.stop(); // 막지 않고 멈추라고만 한다. 그때까지 쓴 녹화는 보이는 파일로 남는다(ADR-0012 2)
     return;
   }
   e.preventDefault();
