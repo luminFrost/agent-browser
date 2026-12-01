@@ -29,6 +29,24 @@ export function quitAction(s: { recording: boolean; state: 'none' | 'waiting' | 
   if (s.state === 'waiting') return 'hold';
   return s.recording ? 'waitThenQuit' : 'allow';
 }
+/**
+ * 시스템 종료·로그아웃 표시(powerMonitor shutdown). 그 뒤 곧 오는 종료 한 번에만 쓴다: 다른 앱이 로그아웃을 취소하면
+ * 종료가 오지 않으므로 창(windowMs)이 지나면 거짓, 종료에 한 번 쓰면 거짓(검증 4회차 지적)
+ */
+export class SystemEnding {
+  private until = 0;
+  constructor(private readonly windowMs: number) {}
+  mark(now: number): void { this.until = now + this.windowMs; }
+  active(now: number): boolean { return now < this.until; }
+  /** 이번 종료에 쓴다: 참이었으면 참을 돌려주고 지운다 */
+  consume(now: number): boolean {
+    const on = this.active(now);
+    this.until = 0;
+    return on;
+  }
+}
+/** 시스템 종료 표시가 이어지는 시간(ms). macOS는 로그아웃을 확정하면 바로 앱에 종료를 묻는다. 그 사이만 넉넉히 덮는다 */
+export const SYSTEM_ENDING_WINDOW_MS = 30_000;
 /** 같은 초에 이름을 바꿔 가며 시도할 최대 수(capture.ts와 같은 뜻) */
 const MAX_SAME_NAME_TRIES = 100;
 
@@ -224,14 +242,6 @@ export class RecordingController {
     if (!run) return;
     run.stopRequested = true;
     this.sendStop(run);
-    // 녹화기가 끝을 알리지 않으면(멈춤) 상한 뒤 닫고 쓴 데까지로 끝낸다(앱이 "녹화 중"으로 굳지 않게, 검증 3회차 지적)
-    if (!run.stopTimer) {
-      run.stopTimer = setTimeout(() => {
-        if (this.current !== run || run.ending) return;
-        run.handle?.cancel();
-        void this.fail(run, { error: new Error('녹화기가 멈추지 않았습니다') });
-      }, this.deps.stopTimeoutMs ?? RECORDER_STOP_TIMEOUT_MS);
-    }
   }
 
   /** 녹화가 없을 때까지 기다린다 */
@@ -253,10 +263,16 @@ export class RecordingController {
     }
   }
 
+  /** 녹화기에 멈추라고 한다(사람의 중지·종료·쓰기 실패 모두 이 길). 끝을 알리지 않으면 상한 뒤 닫고 쓴 데까지로 끝낸다(ADR-0012 9) */
   private sendStop(run: Run): void {
     if (!run.handle || run.stopSent) return;
     run.stopSent = true;
     run.handle.stop();
+    run.stopTimer = setTimeout(() => {
+      if (this.current !== run || run.ending) return;
+      run.handle?.cancel();
+      void this.fail(run, { error: new Error('녹화기가 멈추지 않았습니다') });
+    }, this.deps.stopTimeoutMs ?? RECORDER_STOP_TIMEOUT_MS);
   }
 
   /** 녹화기가 끝을 알렸다(마지막 조각까지 받음) */

@@ -12,7 +12,7 @@ import { installDownloadGate } from './gate/downloadGate';
 import { startUpdater, type Updater } from './updater';
 import { join } from 'node:path';
 import { captureNotice, saveCapture } from './capture';
-import { quitAction, RecordingController, RECORDING_QUIT_WAIT_MS } from './recording';
+import { quitAction, RecordingController, RECORDING_QUIT_WAIT_MS, SystemEnding, SYSTEM_ENDING_WINDOW_MS } from './recording';
 import { startRecorder } from './recorder';
 import { readFile, writeFile } from 'node:fs/promises';
 import { countLinks, mergeImported, parseBookmarkHtml, toBookmarkHtml } from './bookmarkFile';
@@ -476,12 +476,13 @@ app.on('window-all-closed', () => app.quit());
  * 녹화기 view는 창에 붙어 있지 않아 창이 닫혀도 마지막 조각을 보낸다
  */
 let recordingQuit: 'none' | 'waiting' | 'ready' = 'none';
-/** macOS 시스템 종료·로그아웃 중(powerMonitor shutdown). 이때는 종료를 막지 않는다(quitAction) */
-let systemEnding = false;
+/** macOS 시스템 종료·로그아웃 중(powerMonitor shutdown). 이때는 종료를 막지 않는다(quitAction). 곧 오는 종료 한 번에만 쓴다 */
+const systemEnding = new SystemEnding(SYSTEM_ENDING_WINDOW_MS);
 app.on('before-quit', (e) => {
-  const action = quitAction({ recording: recording?.active ?? false, state: recordingQuit, systemEnding });
+  const ending = systemEnding.consume(Date.now());
+  const action = quitAction({ recording: recording?.active ?? false, state: recordingQuit, systemEnding: ending });
   if (action === 'allow') {
-    if (systemEnding) recording?.stop(); // 막지 않고 멈추라고만 한다. 그때까지 쓴 녹화는 보이는 파일로 남는다(ADR-0012 2)
+    if (ending) recording?.stop(); // 막지 않고 멈추라고만 한다. 그때까지 쓴 녹화는 보이는 파일로 남는다(ADR-0012 2)
     return;
   }
   e.preventDefault();
@@ -502,7 +503,7 @@ app.on('activate', bringHumanToFront);
 app.whenReady().then(() => {
   // 시스템 종료·로그아웃(macOS·Linux): 녹화 저장을 기다리며 종료를 막지 않는다(R3, 검증 2회차 지적)
   powerMonitor.on('shutdown', () => {
-    systemEnding = true;
+    systemEnding.mark(Date.now());
     if (recordingQuit === 'waiting') app.quit();
   });
   bookmarks = readBookmarks(app.getPath('userData'));

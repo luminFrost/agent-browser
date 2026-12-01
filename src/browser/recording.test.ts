@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  failureReason, openRecordingFile, quitAction, recordingFileName, recordingNotice, RecordingController, type RecorderEvents, type RecordingShown,
+  failureReason, openRecordingFile, quitAction, recordingFileName, recordingNotice, RecordingController, SystemEnding, type RecorderEvents, type RecordingShown,
 } from './recording';
 
 const AT = new Date(2026, 11, 1, 9, 5, 3); // 지역 시각 2026-12-01 09:05:03
@@ -335,5 +335,40 @@ describe('앱 종료 판단 (R3, 검증 2회차 지적: 시스템 종료를 막�
   it('macOS 시스템 종료·로그아웃 중이면 녹화 중이어도·기다리는 중이어도 막지 않는다(막으면 macOS가 종료를 취소한다)', () => {
     expect(quitAction({ ...base, systemEnding: true })).toBe('allow');
     expect(quitAction({ ...base, state: 'waiting', systemEnding: true })).toBe('allow');
+  });
+});
+
+describe('시스템 종료 표시는 잠깐만 (검증 4회차 지적: 취소된 로그아웃 뒤 ⌘Q가 저장을 기다리지 않던 것)', () => {
+  it('표시한 뒤 창 안에서만 참이고, 지나면 거짓. 한 번 쓰면(그 종료에 썼다) 거짓', () => {
+    const s = new SystemEnding(1000);
+    expect(s.active(0)).toBe(false);
+    s.mark(10_000);
+    expect(s.active(10_500)).toBe(true);
+    expect(s.active(11_001), '로그아웃이 취소되어 종료가 오지 않았으면 창이 지나 거짓').toBe(false);
+    s.mark(20_000);
+    expect(s.consume(20_100)).toBe(true);
+    expect(s.active(20_200), '그 종료에 한 번 썼으면 거짓').toBe(false);
+  });
+});
+
+describe('쓰기 실패로 멈출 때도 중지 상한 (검증 4회차 지적, ADR-0012 9)', () => {
+  it('쓰기가 실패해 녹화기에 멈추라고 했는데 끝을 알리지 않으면 상한 뒤 닫고 쓴 데까지로 끝낸다', async () => {
+    const dir = tmp();
+    const { deps, notices, recorders } = fakeDeps(dir);
+    let full = false;
+    const c = new RecordingController({ ...deps, stopTimeoutMs: 30, open: async (d, at) => {
+      const f = await openRecordingFile(d, at);
+      return { ...f, append: async (b: Buffer) => { if (full) throw errno('ENOSPC'); return f.append(b); } };
+    } });
+    await c.start(1);
+    recorders[0].events.started();
+    recorders[0].events.chunk(Buffer.from('a'));
+    await tick();
+    full = true;
+    recorders[0].events.chunk(Buffer.from('b'));
+    await c.whenIdle();
+    expect(recorders[0].cancels).toBe(1);
+    expect(c.active).toBe(false);
+    expect(notices).toEqual([`녹화가 중간에 멈췄습니다: ${NO_SPACE}. 거기까지는 저장했습니다: ${NAME}`]);
   });
 });
