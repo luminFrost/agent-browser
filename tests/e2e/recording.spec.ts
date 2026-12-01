@@ -311,8 +311,11 @@ if (process.platform === 'darwin') {
   test('R6: 시작하자마자 다시 누르면(녹화기가 준비되기 전) 그 녹화가 멈추고, 빈 파일은 남기지 않으며, 다시 시작할 수 있다', async () => {
     const url = await go('/rec?tone=1');
     expect(await mp4Supported(url)).toBe(true);
-    await Promise.all([menu('record'), menu('record')]);
-    expect(await menuLabel('record'), '전제: 두 번째 누름은 시작 중인 녹화를 멈추는 것').toBe('녹화 중지');
+    await menu('record');
+    // 시작 누름에서 메뉴는 바로 "녹화 중지"가 된다(녹화기 준비를 기다리지 않는다). 그 상태에서 누르는 것이 시작 중인 녹화의 중지다
+    expect(await menuLabel('record'), '전제: 첫 누름 직후 시작 중').toBe('녹화 중지');
+    expect((await indicator()).shown, '전제: 녹화기가 아직 시작을 알리지 않았다').toBe(false);
+    await menu('record');
     await waitFor(async () => (await menuLabel('record')) === '녹화 시작', '녹화가 끝남(멈추지 못하면 계속 녹화 중지)');
     await waitFor(async () => /^녹화(를 저장했습니다: |한 내용이 없어)/.test(await toast()), '끝난 알림');
     expect((await indicator()).shown).toBe(false);
