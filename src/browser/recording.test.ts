@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  openRecordingFile, recordingFileName, recordingNotice, RecordingController, type RecorderEvents, type RecordingShown,
+  openRecordingFile, quitAction, recordingFileName, recordingNotice, RecordingController, type RecorderEvents, type RecordingShown,
 } from './recording';
 
 const AT = new Date(2026, 11, 1, 9, 5, 3); // 지역 시각 2026-12-01 09:05:03
@@ -100,14 +100,14 @@ describe('녹화 알림 글 (R1·R5·R7)', () => {
 function fakeDeps(dir: string) {
   const shown: (RecordingShown | null)[] = [];
   const notices: string[] = [];
-  const recorders: { target: number; events: RecorderEvents; stops: number }[] = [];
+  const recorders: { target: number; events: RecorderEvents; stops: number; cancels: number }[] = [];
   const deps = {
     dir,
     now: () => AT,
     startRecorder: (target: number, events: RecorderEvents) => {
-      const r = { target, events, stops: 0 };
+      const r = { target, events, stops: 0, cancels: 0 };
       recorders.push(r);
-      return { stop: () => { r.stops++; } };
+      return { stop: () => { r.stops++; }, cancel: () => { r.cancels++; } };
     },
     show: (s: RecordingShown | null) => { shown.push(s); },
     notify: (text: string) => { notices.push(text); },
@@ -289,5 +289,46 @@ describe('녹화 상태 (R1·R3·R5·R6·R7)', () => {
     await c.start(2);
     recorders[1].events.started();
     expect(await c.finishForQuit(20), '녹화기가 끝을 알리지 않으면 상한 뒤 그대로').toBe('timeout');
+  });
+});
+
+describe('녹화가 시작되지 않고 걸리면 (검증 2회차 지적, R5·R6 앱이 멈추지 않는다)', () => {
+  it('녹화기가 상한 안에 시작을 알리지 않으면 녹화기를 닫고, 임시 파일을 지우고, 알리고, 다시 시작할 수 있다', async () => {
+    const dir = tmp();
+    const { deps, notices, recorders } = fakeDeps(dir);
+    const c = new RecordingController({ ...deps, startTimeoutMs: 30 });
+    await c.start(1);
+    c.stop(); // 사람이 멈추려 해도 녹화기가 답하지 않는다
+    await c.whenIdle();
+    expect(recorders[0].cancels).toBe(1);
+    expect(c.active).toBe(false);
+    expect(notices).toEqual(['녹화를 저장하지 못했습니다: 녹화를 시작하지 못했습니다']);
+    expect(readdirSync(dir)).toEqual([]);
+    await c.start(2);
+    expect(recorders).toHaveLength(2);
+  });
+  it('상한 안에 시작했으면 그 뒤로는 상한이 없다', async () => {
+    const { deps, notices, recorders } = fakeDeps(tmp());
+    const c = new RecordingController({ ...deps, startTimeoutMs: 30 });
+    await c.start(1);
+    recorders[0].events.started();
+    await new Promise((r) => setTimeout(r, 80));
+    expect([c.active, recorders[0].cancels, notices]).toEqual([true, 0, []]);
+  });
+});
+
+describe('앱 종료 판단 (R3, 검증 2회차 지적: 시스템 종료를 막지 않는다)', () => {
+  const base = { recording: true, state: 'none' as const, systemEnding: false };
+  it('녹화 중이 아니면 그대로 끝낸다', () => {
+    expect(quitAction({ ...base, recording: false })).toBe('allow');
+  });
+  it('녹화 중이면 막고 저장을 기다린다. 기다리는 동안 다시 온 종료도 막는다. 다 되면 끝낸다', () => {
+    expect(quitAction(base)).toBe('waitThenQuit');
+    expect(quitAction({ ...base, state: 'waiting' })).toBe('hold');
+    expect(quitAction({ ...base, state: 'ready' })).toBe('allow');
+  });
+  it('macOS 시스템 종료·로그아웃 중이면 녹화 중이어도·기다리는 중이어도 막지 않는다(막으면 macOS가 종료를 취소한다)', () => {
+    expect(quitAction({ ...base, systemEnding: true })).toBe('allow');
+    expect(quitAction({ ...base, state: 'waiting', systemEnding: true })).toBe('allow');
   });
 });

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, Menu, nativeImage, nativeTheme, Notification, session, webContents, type MenuItem, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, Menu, nativeImage, nativeTheme, Notification, powerMonitor, session, webContents, type MenuItem, type MenuItemConstructorOptions } from 'electron';
 import { appMenuTemplate, bookmarkContextMenu, bookmarkMenuItems, themeMenuId, themePopupMenu } from './appMenu';
 import { readSettings, writeSettings, THEME_MODES, type ThemeMode } from './settings';
 import { cleanLabel } from '../shared/label';
@@ -12,7 +12,7 @@ import { installDownloadGate } from './gate/downloadGate';
 import { startUpdater, type Updater } from './updater';
 import { join } from 'node:path';
 import { captureNotice, saveCapture } from './capture';
-import { RecordingController, RECORDING_QUIT_WAIT_MS } from './recording';
+import { quitAction, RecordingController, RECORDING_QUIT_WAIT_MS } from './recording';
 import { startRecorder } from './recorder';
 import { readFile, writeFile } from 'node:fs/promises';
 import { countLinks, mergeImported, parseBookmarkHtml, toBookmarkHtml } from './bookmarkFile';
@@ -476,12 +476,16 @@ app.on('window-all-closed', () => app.quit());
  * 녹화기 view는 창에 붙어 있지 않아 창이 닫혀도 마지막 조각을 보낸다
  */
 let recordingQuit: 'none' | 'waiting' | 'ready' = 'none';
+/** macOS 시스템 종료·로그아웃 중(powerMonitor shutdown). 이때는 종료를 막지 않는다(quitAction) */
+let systemEnding = false;
 app.on('before-quit', (e) => {
-  if (recordingQuit === 'ready') return;
-  // 기다리는 동안 오는 종료(창을 닫으면 closed와 window-all-closed가 두 번 부른다, 다시 누른 ⌘Q)도 막는다
-  if (recordingQuit === 'waiting') { e.preventDefault(); return; }
-  if (!recording?.active) return;
+  const action = quitAction({ recording: recording?.active ?? false, state: recordingQuit, systemEnding });
+  if (action === 'allow') {
+    if (systemEnding) recording?.stop(); // 막지 않고 멈추라고만 한다. 다 못 쓴 것은 임시 파일로 남는다
+    return;
+  }
   e.preventDefault();
+  if (action === 'hold' || !recording) return;
   recordingQuit = 'waiting';
   void recording.finishForQuit(RECORDING_QUIT_WAIT_MS).then(() => { recordingQuit = 'ready'; app.quit(); });
 });
@@ -496,6 +500,11 @@ const bringHumanToFront = () => {
 app.on('activate', bringHumanToFront);
 
 app.whenReady().then(() => {
+  // 시스템 종료·로그아웃(macOS·Linux): 녹화 저장을 기다리며 종료를 막지 않는다(R3, 검증 2회차 지적)
+  powerMonitor.on('shutdown', () => {
+    systemEnding = true;
+    if (recordingQuit === 'waiting') app.quit();
+  });
   bookmarks = readBookmarks(app.getPath('userData'));
   applyTheme(readSettings(app.getPath('userData')).theme);
   const shared = session.fromPartition(SHARED_PARTITION);
@@ -550,7 +559,7 @@ app.whenReady().then(() => {
       const contents = human?.tabs.contentsOf(tabId);
       if (!contents || contents.isDestroyed()) {
         setImmediate(() => events.failed({ error: new Error('녹화할 탭이 없습니다') }));
-        return { stop: () => undefined };
+        return { stop: () => undefined, cancel: () => undefined };
       }
       return startRecorder(contents, events);
     },

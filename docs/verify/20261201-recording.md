@@ -1,6 +1,6 @@
 # 검증 보고: 화면·소리 녹화 (20261201-recording)
 
-**상태: 검증 1회차 FAIL(Major 2) → 자동 수정 중.**
+**상태: 검증 2회차 FAIL(Major 2) → 자동 수정 2회차 중.**
 
 ## 판정 1회차 (판정 커밋 b49d234, 이 커밋에서 새로 실행)
 | 기준 | 판정 | 증거 |
@@ -9,6 +9,15 @@
 | R7 | 확인 못 함(이 Mac) | Linux 전용 E2E. reviewer는 코드·시험 읽기로 PASS. 실행은 Linux CI |
 | 검증자 품질 지적 | FAIL | `/code-review`(새 검증자) Major 2: ① `startRecorder`가 바로 예외를 던지면 녹화가 "진행 중"으로 굳어 다시 녹화할 수 없다(앱이 멈추지 않아야 한다, R5·R6) ② 하드 링크를 못 하는 폴더에서 복사가 중간에 실패하면 잘린 MP4가 최종 이름으로 남는다(R5) |
 | 확인 명령 | PASS | `npm run lint` 0, `npm run build` 0, `npm test` 0 |
+
+## 판정 2회차 (판정 커밋 a80cf10, 새 검증자, 이 커밋에서 새로 실행)
+| 기준 | 판정 | 증거 |
+|---|---|---|
+| R1~R6 | PASS(기준 판정) | `aif:reviewer`(새로) R1~R7 PASS·범위 위반 없음·Critical/Major 없음. `npm test` 단위 371/371, E2E 167/168(실패 1 follow F1·F2 기존 흔들림, b49d234에서는 통과). 녹화 E2E 11/11 |
+| R7 | 확인 못 함(이 Mac) | Linux CI 몫. reviewer 코드·시험 읽기 PASS |
+| 상태별 화면 | 만듦 | `screenshots/20261201-recording/1-recording.png`(탭 빨간 점·"녹화 0:03"), `2-saved-toast.png`, `3-save-failed-toast.png`(EACCES) — 커밋 a80cf10 |
+| Q2 묶은 앱 권한 | PASS(이 Mac) | `npm run dist` 0.3.0 arm64 앱을 임시 프로필로 띄워 example.com에서 ⇧⌘R → 표시 "녹화 0:04" → ⇧⌘R → `~/Downloads/Agent Browser 녹화 2026-12-01 14.35.20.mp4`(soun 4.36초·vide 4.26초, AVFoundation 재생 가능). Agent Browser의 권한 창은 뜨지 않았다(화면에 뜬 것은 Orca의 화면 기록 알림 — 검증 쪽 screencapture 때문). ⌘Q로 프로세스 0. 회사 PC는 사람 확인 |
+| 검증자 품질 지적 | FAIL | `/code-review`(새로) Major 3 중 기준에 닿는 2: ① 녹화 중 macOS 시스템 종료·로그아웃이면 before-quit을 막아 종료를 취소시킬 수 있다(R3 "종료가 막히지 않는다") ② 화면 받기가 시작되지 않고 걸리면 녹화가 "진행 중"으로 굳고 멈출 수 없다(R5·R6 "앱이 멈추지 않는다"). 셋째(저장 실패 때 숨은 임시 파일)는 R5 충족, ADR-0012 4가 받아들인 대가라 후속 |
 
 ## 수행 쪽 기록 (검증 전 자체 검사, 커밋 f5bbdc4·a42fc54)
 ### 1. /code-review (2회, 상한 2회)

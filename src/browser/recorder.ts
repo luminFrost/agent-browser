@@ -80,5 +80,5 @@ export function startRecorder(target: Electron.WebContents, events: RecorderEven
     // getDisplayMedia는 사람의 누름(사용자 동작)이 있어야 하므로 userGesture로 부른다
     .then(() => recorder.executeJavaScript('window.startRecording()', true))
     .catch((e: unknown) => end(() => events.failed({ error: e instanceof Error ? e : new Error(String(e)) })));
-  return { stop: () => { stopWanted = true; sendStop(); } };
+  return { stop: () => { stopWanted = true; sendStop(); }, cancel: () => end(() => undefined) };
 }

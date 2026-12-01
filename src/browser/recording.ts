@@ -16,6 +16,19 @@ const partName = (at: Date, n: number) => `.${recordingFileName(at, n)}.part`;
 
 /** 앱 종료 때 녹화 마무리(마지막 조각·저장)를 기다리는 상한(ms). 넘으면 그대로 끝낸다(R3: 종료가 막히지 않게) */
 export const RECORDING_QUIT_WAIT_MS = 10_000;
+/** 녹화기가 시작을 알리기까지 기다리는 상한(ms). 넘으면 화면 받기가 걸린 것으로 보고 끝낸다(앱이 "녹화 중"으로 굳지 않게) */
+export const RECORDER_START_TIMEOUT_MS = 15_000;
+
+/**
+ * 앱 종료 때 할 일(R3, ADR-0012 4). 녹화 중이면 막고 저장을 기다린 뒤 끝낸다(waitThenQuit). 기다리는 동안 다시 온 종료
+ * (창을 닫으면 두 번 온다, 다시 누른 ⌘Q)도 막는다(hold). 다만 macOS 시스템 종료·로그아웃 중이면 막지 않는다:
+ * 막으면 macOS가 "앱이 종료를 취소했다"며 시스템 종료를 멈춘다. 그때 녹화는 쓴 데까지 임시 파일로 남는다
+ */
+export function quitAction(s: { recording: boolean; state: 'none' | 'waiting' | 'ready'; systemEnding: boolean }): 'allow' | 'hold' | 'waitThenQuit' {
+  if (s.systemEnding || s.state === 'ready') return 'allow';
+  if (s.state === 'waiting') return 'hold';
+  return s.recording ? 'waitThenQuit' : 'allow';
+}
 /** 같은 초에 이름을 바꿔 가며 시도할 최대 수(capture.ts와 같은 뜻) */
 const MAX_SAME_NAME_TRIES = 100;
 /** 하드 링크를 못 하는 파일 시스템(FAT·SMB 등)이면 덮어쓰지 않는 복사로 옮긴다 */
@@ -116,7 +129,11 @@ export interface RecorderEvents {
   /** 녹화하지 못했다(지원하지 않음, 녹화기 오류) */
   failed(reason: { unsupported: true } | { error: Error }): void;
 }
-export interface RecorderHandle { stop(): void }
+export interface RecorderHandle {
+  stop(): void;
+  /** 녹화기를 알림 없이 닫는다(시작이 걸렸을 때) */
+  cancel(): void;
+}
 /** 녹화 중 표시: 녹화하는 탭(사람 탭 id)과 시작 시각(경과 시간) */
 export interface RecordingShown { target: number; startedAt: number }
 
@@ -130,6 +147,8 @@ export interface RecordingDeps {
   show(s: RecordingShown | null): void;
   /** 사람에게 알린다(패널 알림) */
   notify(text: string): void;
+  /** 녹화기 시작 상한(기본 RECORDER_START_TIMEOUT_MS) */
+  startTimeoutMs?: number;
   /** 임시 파일 열기(기본 openRecordingFile. 시험이 쓰기 오류를 흉내 낼 때 바꾼다) */
   open?(dir: string, at: Date): Promise<RecordingFile>;
 }
@@ -143,6 +162,8 @@ interface Run {
   /** 마지막으로 부른 쓰기(오류는 writeError로 옮겨 삼킨다) */
   writes: Promise<void>;
   writeError?: Error;
+  /** 녹화기 시작 상한 타이머(시작하거나 끝나면 지운다) */
+  startTimer?: NodeJS.Timeout;
   /** 받은 조각 크기의 합. 0이면(시작하자마자 멈춤) 빈 파일을 남기지 않는다 */
   bytes: number;
   /** 끝내는 중이거나 끝났다(알림은 녹화마다 한 번) */
@@ -176,7 +197,7 @@ export class RecordingController {
     const file = run.file;
     const mine = (fn: () => void) => () => { if (this.current === run && !run.ending) fn(); };
     const events: RecorderEvents = {
-      started: mine(() => this.deps.show({ target, startedAt: at.getTime() })),
+      started: mine(() => { clearTimeout(run.startTimer); this.deps.show({ target, startedAt: at.getTime() }); }),
       chunk: (data) => {
         if (this.current !== run || run.ending || run.writeError) return;
         run.bytes += data.length;
@@ -189,6 +210,12 @@ export class RecordingController {
       done: mine(() => { void this.finish(run); }),
       failed: (reason) => { if (this.current === run && !run.ending) void this.fail(run, reason); },
     };
+    // 시작이 걸리면(화면 받기가 답하지 않음) 녹화기를 닫고 끝낸다. 시작하면 지운다
+    run.startTimer = setTimeout(() => {
+      if (this.current !== run || run.ending) return;
+      run.handle?.cancel();
+      void this.fail(run, { error: new Error('녹화를 시작하지 못했습니다') });
+    }, this.deps.startTimeoutMs ?? RECORDER_START_TIMEOUT_MS);
     try {
       run.handle = this.deps.startRecorder(target, events);
     } catch (e) {
@@ -256,6 +283,7 @@ export class RecordingController {
 
   private end(run: Run, result: RecordingResult): void {
     run.ending = true;
+    clearTimeout(run.startTimer);
     if (this.current === run) this.current = undefined;
     this.deps.show(null);
     this.deps.notify(recordingNotice(result));
