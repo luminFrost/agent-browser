@@ -21,6 +21,7 @@ interface Window {
     onBookmarkPrompt(listener: (p: { mode: 'newFolder' } | { mode: 'rename'; id: string; title: string }) => void): void;
     onFind(listener: (f: { open: boolean; focus?: boolean; active?: number; matches?: number }) => void): void;
     onZoomNotice(listener: (percent: number) => void): void;
+    onRecording(listener: (r: { target: number; startedAt: number } | null) => void): void;
   };
 }
 
@@ -54,6 +55,35 @@ interface Window {
   api.command({ cmd: 'relayout' });
   viewingEl.querySelector('.back-to-own')?.addEventListener('click', () => api.command({ cmd: 'view', sessionId: null }));
 
+  /**
+   * 녹화 중 표시(작업 20261201-recording R1): 탭 막대의 빨간 표시와 경과 시간, 녹화 중인 탭의 빨간 점.
+   * 세션을 보는 중에도 탭 막대 표시는 남는다(녹화는 그 탭을 계속 찍는다, R2)
+   */
+  const recordingEl = byId<HTMLDivElement>('recording');
+  const recordingTime = recordingEl.querySelector('.time') as HTMLSpanElement;
+  /** 경과 시간을 다시 쓰는 간격(ms) */
+  const RECORDING_TICK_MS = 500;
+  let recordingTab: number | null = null;
+  let recordingStarted = 0;
+  let recordingTimer: number | undefined;
+  const two = (n: number) => String(n).padStart(2, '0');
+  const showElapsed = () => {
+    const s = Math.max(0, Math.floor((Date.now() - recordingStarted) / 1000));
+    const h = Math.floor(s / 3600); const m = Math.floor((s % 3600) / 60);
+    recordingTime.textContent = h > 0 ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+  };
+  const markRecordingTab = () => {
+    for (const el of tabsEl.querySelectorAll<HTMLDivElement>('.tab')) el.classList.toggle('recording', recordingTab !== null && Number(el.dataset.id) === recordingTab);
+  };
+  api.onRecording((r) => {
+    recordingTab = r?.target ?? null;
+    recordingStarted = r?.startedAt ?? 0;
+    recordingEl.hidden = r === null;
+    clearInterval(recordingTimer);
+    if (r) { showElapsed(); recordingTimer = window.setInterval(showElapsed, RECORDING_TICK_MS); }
+    markRecordingTab();
+  });
+
   api.onState((s) => {
     // 보기 대상이 바뀌면(세션 ↔ 내 탭) 주소창에 남은 값·포커스를 버린다. 끝난 세션 주소로 내 탭이 이동하지 않게
     const switched = viewing !== s.viewing;
@@ -68,7 +98,7 @@ interface Window {
     viewEmpty.hidden = viewing === null || s.tabs.length > 0;
     tabsEl.replaceChildren(...s.tabs.map((t) => {
       const el = document.createElement('div');
-      el.className = 'tab' + (t.id === s.activeId ? ' active' : '');
+      el.className = 'tab' + (t.id === s.activeId ? ' active' : '') + (recordingTab !== null && t.id === recordingTab ? ' recording' : '');
       el.dataset.id = String(t.id);
       el.dataset.title = t.title;
       if (t.favicon) el.dataset.favicon = t.favicon;

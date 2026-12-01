@@ -208,6 +208,36 @@
       "text": "작업 브랜치마다 aif close가 docs/aif 생성 파일(ledger.csv·stats·dashboard·MANUAL)을 다시 써서, 병합 전 브랜치가 둘 이상이면 이 파일들이 서로 어긋나고 충돌한다. 생성 파일을 브랜치 밖(또는 main에서만)에서 만들거나 병합 때 다시 만드는 방식을 정한다",
       "status": "approved",
       "decided": "2026-12-01T11:02:24.331+09:00"
+    },
+    {
+      "id": "I-022",
+      "created": "2026-12-01T20:16:00.472+09:00",
+      "task": "20261201-recording",
+      "scope": "project",
+      "cause": "plan_gap",
+      "text": "기획 질문 추가: 작업 중 끝나는 모든 길(사람 중지, 대상 닫힘, 앱 종료·창 닫기, OS 종료·로그아웃, 쓰기 실패, 응답 없음)마다 무엇을 얼마까지 기다리고 쓴 데까지 어떤 이름·꼴로 남아야 하나?",
+      "status": "done",
+      "decided": "2026-12-01T20:45:06.050+09:00"
+    },
+    {
+      "id": "I-023",
+      "created": "2026-12-01T20:16:00.594+09:00",
+      "task": "20261201-recording",
+      "scope": "project",
+      "cause": "plan_gap",
+      "text": "기획 질문 추가: 쓰려는 형식·플랫폼 API(예: MediaRecorder MP4)가 대상 OS와 CI OS 모두에서 되는지 기획 때 짧은 스파이크로 확인했나?",
+      "status": "done",
+      "decided": "2026-12-01T20:45:06.183+09:00"
+    },
+    {
+      "id": "I-024",
+      "created": "2026-12-01T20:16:00.718+09:00",
+      "task": "20261201-recording",
+      "scope": "framework",
+      "cause": "process",
+      "text": "검증 FAIL 자동 수정 중 같은 영역(오류·종료 길)에서 회차마다 새 경우가 나오면 길마다 막지 말고, 2회째 FAIL에서 설계 질문(방식 바꾸기)으로 사람에게 묻는다",
+      "status": "approved",
+      "decided": "2026-12-01T20:45:05.915+09:00"
     }
   ]
 }

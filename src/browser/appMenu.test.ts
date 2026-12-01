@@ -195,3 +195,25 @@ describe('앱 메뉴 화면 캡처', () => {
     });
   }
 });
+
+// 작업 20261201-recording R6: 보기 > 녹화 시작/녹화 중지(⇧⌘R). 녹화 중이면 "녹화 중지"뿐이다. 다른 항목과 단축키가 겹치지 않는다
+describe('앱 메뉴 보기 > 녹화', () => {
+  for (const platform of ['darwin', 'linux'] as const) {
+    it(`${platform}: 녹화 중이 아니면 "녹화 시작", 녹화 중이면 "녹화 중지". 둘 다 ⇧⌘R로 record 동작을 부르고 그 단축키는 이 항목 하나뿐이다`, () => {
+      type It = { id?: string; label?: string; accelerator?: string; click?: () => void; submenu?: unknown };
+      for (const [recording, label] of [[false, '녹화 시작'], [true, '녹화 중지']] as const) {
+        const ran: unknown[] = [];
+        const menu = appMenuTemplate(platform, 'Agent Browser', { current: 'system', pick: () => undefined }, { check: () => undefined }, { run: (a) => { ran.push(a); } }, NO_BOOKMARKS, recording);
+        const items = menu.find((m) => m.label === '보기')?.submenu as It[];
+        const record = items.filter((i) => i.id === 'record' || i.label === '녹화 시작' || i.label === '녹화 중지');
+        expect(record.map((i) => [i.id, i.label, i.accelerator]), `녹화 ${recording}`).toEqual([['record', label, 'CmdOrCtrl+Shift+R']]);
+        record[0].click?.();
+        expect(ran).toEqual(['record']);
+        const all: It[] = [];
+        const walk = (list: It[]) => { for (const i of list) { all.push(i); if (Array.isArray(i.submenu)) walk(i.submenu as It[]); } };
+        walk(menu as It[]);
+        expect(all.filter((i) => i.accelerator === 'CmdOrCtrl+Shift+R').map((i) => i.id)).toEqual(['record']);
+      }
+    });
+  }
+});

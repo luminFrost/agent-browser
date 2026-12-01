@@ -42,6 +42,18 @@ export async function startTestServer(): Promise<TestServer> {
         const c = /^[0-9a-f]{6}$/i.test(url.searchParams.get('c') ?? '') ? url.searchParams.get('c') : 'ffffff';
         return res.end(html(`Color ${c}`, `<style>html,body{margin:0;height:100%;background:#${c}}</style>`));
       }
+      // 작업 20261201-recording: 1초마다 빨강·초록·파랑·노랑으로 바뀌는 그림(requestAnimationFrame, 숨으면 늦춰지는 쪽)과
+      // tone=1이면 일정한 소리(440Hz). window.toneState는 소리 상태(running이어야 소리가 난다)
+      case '/rec': {
+        const tone = url.searchParams.get('tone') === '1';
+        return res.end(html(tone ? 'Rec tone' : 'Rec silent', `<style>html,body{margin:0;height:100%}</style><canvas id="c" width="64" height="64" style="display:block;width:100%;height:100%"></canvas><script>
+const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffff00']; const g = document.getElementById('c').getContext('2d'); const t0 = performance.now(); let last = -1;
+function paint() { const i = Math.floor((performance.now() - t0) / 1000); if (i !== last) { last = i; g.fillStyle = colors[i % 4]; g.fillRect(0, 0, 64, 64); } requestAnimationFrame(paint); }
+paint();
+window.toneState = 'none';
+${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v = a.createGain(); v.gain.value = 0.3; o.frequency.value = 440; o.connect(v).connect(a.destination); o.start(); window.toneState = a.state; a.onstatechange = () => { window.toneState = a.state; };" : ''}
+</script>`));
+      }
       // 카드 20261128-find-zoom: 찾기용 글자(apple 3번, 대소문자 섞음)
       case '/find': return res.end(html('Find', '<p>apple banana Apple cherry</p><p>pineAPPLE grape</p>'));
       case '/a': return res.end(html('Page A', '<h1>A</h1><a id="to-b" href="/b">b</a>'));

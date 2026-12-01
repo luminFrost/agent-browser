@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, Menu, nativeImage, nativeTheme, Notification, session, webContents, type MenuItem, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, Menu, nativeImage, nativeTheme, Notification, powerMonitor, session, webContents, type MenuItem, type MenuItemConstructorOptions } from 'electron';
 import { appMenuTemplate, bookmarkContextMenu, bookmarkMenuItems, themeMenuId, themePopupMenu } from './appMenu';
 import { readSettings, writeSettings, THEME_MODES, type ThemeMode } from './settings';
 import { cleanLabel } from '../shared/label';
@@ -12,6 +12,8 @@ import { installDownloadGate } from './gate/downloadGate';
 import { startUpdater, type Updater } from './updater';
 import { join } from 'node:path';
 import { captureNotice, saveCapture } from './capture';
+import { quitAction, RecordingController, RECORDING_QUIT_WAIT_MS, SystemEnding, SYSTEM_ENDING_WINDOW_MS } from './recording';
+import { startRecorder } from './recorder';
 import { readFile, writeFile } from 'node:fs/promises';
 import { countLinks, mergeImported, parseBookmarkHtml, toBookmarkHtml } from './bookmarkFile';
 import { iconResponseToDataUrl } from './favicon';
@@ -115,15 +117,28 @@ const agentOf = (sessionId: string): AgentSession => {
 let theme: ThemeMode = 'system';
 /** 북마크(카드 20261125-bookmarks). 사람 창이 생기기 전에 프로필에서 읽는다 */
 let bookmarks: BookmarkNode[] = [];
-/** 메뉴 막대를 다시 만든다(화면 모드·북마크 목록이 바뀔 때) */
+/** 사람 녹화(작업 20261201-recording, ADR-0012). 저장 폴더가 정해지는 app 준비 뒤 만든다 */
+let recording: RecordingController | undefined;
+/** 메뉴 막대를 다시 만든다(화면 모드·북마크 목록·녹화 중인지가 바뀔 때) */
 const rebuildMenu = () => {
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(
     process.platform, app.getName(), { current: theme, pick: setTheme }, { check: () => updater?.check() },
     { run: (a) => (a === 'toggleBookmark' ? void toggleBookmark() : a === 'newBookmarkFolder' ? human?.promptBookmarkName({ mode: 'newFolder' })
       : a === 'importBookmarksFile' ? void importBookmarksFile()
-      : a === 'exportBookmarksFile' ? void exportBookmarksFile() : human?.runTab(a)) },
+      : a === 'exportBookmarksFile' ? void exportBookmarksFile()
+      : a === 'record' ? toggleRecording() : human?.runTab(a)) },
     { nodes: bookmarks, open: (id) => openBookmark(id, false) },
+    recording?.active ?? false,
   )));
+};
+/** 메뉴 "녹화 시작/녹화 중지": 녹화 중이면(어느 탭을 보든) 멈추고, 아니면 보이는 내 탭을 녹화한다(R6) */
+const toggleRecording = () => {
+  if (!recording || !human) return;
+  if (recording.active) { recording.stop(); return; }
+  const target = human.recordTarget();
+  if (!target) { human.toast('내 탭을 볼 때 녹화를 시작할 수 있습니다'); return; }
+  void recording.start(target.tabId);
+  rebuildMenu(); // 시작하는 동안에도 메뉴는 "녹화 중지"(하나씩)
 };
 const applyTheme = (mode: ThemeMode) => {
   theme = mode;
@@ -317,6 +332,11 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       item?.click();
       return { type: 'done' };
     }
+    case 'menuItem': {
+      const item = Menu.getApplicationMenu()?.getMenuItemById(m.id);
+      if (!item) return { type: 'error', message: `없는 메뉴 항목: ${m.id}` };
+      return { type: 'menuItem', label: item.label, enabled: item.enabled };
+    }
     case 'clickMenu': {
       const item = Menu.getApplicationMenu()?.getMenuItemById(m.id);
       if (!item) return { type: 'error', message: `없는 메뉴 항목: ${m.id}` };
@@ -451,6 +471,26 @@ process.on('disconnect', () => (app.isReady() ? app.quit() : app.exit(0)));
 // 사람 창을 닫으면 앱을 끝낸다. 지켜보기·관문이 사람 창에 있으므로 사람 창 없이 에이전트만 돌게 두지 않는다.
 app.on('window-all-closed', () => app.quit());
 
+/**
+ * 녹화 중에 끝나면(메뉴 종료, 창 닫기, 런처 quit) 녹화를 멈춰 저장한 뒤 끝낸다. 상한을 넘으면 그대로 끝낸다(R3, ADR-0012 4).
+ * 녹화기 view는 창에 붙어 있지 않아 창이 닫혀도 마지막 조각을 보낸다
+ */
+let recordingQuit: 'none' | 'waiting' | 'ready' = 'none';
+/** macOS 시스템 종료·로그아웃 중(powerMonitor shutdown). 이때는 종료를 막지 않는다(quitAction). 곧 오는 종료 한 번에만 쓴다 */
+const systemEnding = new SystemEnding(SYSTEM_ENDING_WINDOW_MS);
+app.on('before-quit', (e) => {
+  const ending = systemEnding.consume(Date.now());
+  const action = quitAction({ recording: recording?.active ?? false, state: recordingQuit, systemEnding: ending });
+  if (action === 'allow') {
+    if (ending) recording?.stop(); // 막지 않고 멈추라고만 한다. 그때까지 쓴 녹화는 보이는 파일로 남는다(ADR-0012 2)
+    return;
+  }
+  e.preventDefault();
+  if (action === 'hold' || !recording) return;
+  recordingQuit = 'waiting';
+  void recording.finishForQuit(RECORDING_QUIT_WAIT_MS).then(() => { recordingQuit = 'ready'; app.quit(); });
+});
+
 /** 앱을 다시 열면(Dock·Finder → activate, 두 번째 실행 → 런처의 focus) 사람 창을 앞으로 가져온다 */
 const bringHumanToFront = () => {
   if (!human || human.win.isDestroyed() || !showWindows) return;
@@ -461,6 +501,11 @@ const bringHumanToFront = () => {
 app.on('activate', bringHumanToFront);
 
 app.whenReady().then(() => {
+  // 시스템 종료·로그아웃(macOS·Linux): 녹화 저장을 기다리며 종료를 막지 않는다(R3, 검증 2회차 지적)
+  powerMonitor.on('shutdown', () => {
+    systemEnding.mark(Date.now());
+    if (recordingQuit === 'waiting') app.quit();
+  });
   bookmarks = readBookmarks(app.getPath('userData'));
   applyTheme(readSettings(app.getPath('userData')).theme);
   const shared = session.fromPartition(SHARED_PARTITION);
@@ -508,6 +553,20 @@ app.whenReady().then(() => {
     initial: readSettings(app.getPath('userData')).followAgents,
     save: (on) => writeSettings(app.getPath('userData'), { ...readSettings(app.getPath('userData')), followAgents: on }),
   }, zoomStore(app.getPath('userData')));
+  recording = new RecordingController({
+    dir: downloadsDir,
+    now: () => new Date(),
+    startRecorder: (tabId, events) => {
+      const contents = human?.tabs.contentsOf(tabId);
+      if (!contents || contents.isDestroyed()) {
+        setImmediate(() => events.failed({ error: new Error('녹화할 탭이 없습니다') }));
+        return { stop: () => undefined, cancel: () => undefined };
+      }
+      return startRecorder(contents, events);
+    },
+    show: (s) => { human?.showRecording(s); rebuildMenu(); },
+    notify: (text) => human?.toast(text),
+  });
   human.showTheme(theme);
   human.showBookmarks(bookmarks);
   // 업데이트를 누르면 설치 스크립트를 띄운 뒤 끝난다. 끝내기 전에 쿠키를 디스크에 쓴다(quit 명령과 같다)

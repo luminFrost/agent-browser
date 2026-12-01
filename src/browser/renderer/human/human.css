@@ -12,6 +12,7 @@
   --muted: #5f6368;
   --bg: Canvas;
   --frame: color-mix(in srgb, CanvasText 8%, Canvas);
+  --recording: #d93025; /* Google Red 600: 녹화 중 표시 */
   --toolbar: Canvas;
   --tab-active: Canvas;
   --line: color-mix(in srgb, CanvasText 15%, Canvas);
@@ -39,6 +40,7 @@
     --muted: #9aa0a6;         /* grey-500 */
     --bg: #35363a;            /* 도구 막대와 같은 바탕 */
     --frame: #202124;         /* grey-900: 탭 막대 */
+    --recording: #f28b82;     /* Google Red 300: 어두운 바탕에서 글자 대비 4.5:1 이상 */
     --toolbar: #35363a;       /* 도구 막대·활성 탭 */
     --tab-active: #35363a;
     --line: #3c4043;          /* grey-800 */
@@ -81,6 +83,13 @@ body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color:
 #loading { color: var(--muted); }
 #address:read-only { color: var(--muted); background: var(--field-readonly); }
 
+/* 녹화 중 표시(작업 20261201-recording): 빨간 점 + "녹화" + 경과 시간, 녹화 중인 탭 제목 앞 빨간 점 */
+#recording { display: flex; align-items: center; gap: 6px; margin: 0 0 4px 8px; padding: 3px 10px; border-radius: 6px; background: var(--card); color: var(--recording); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#recording[hidden] { display: none; }
+#recording .dot, .tab.recording::before { width: 10px; height: 10px; border-radius: 50%; background: var(--recording); }
+#recording .dot { animation: recording-blink 1.2s steps(1) infinite; }
+.tab.recording::before { content: ''; flex: none; }
+@keyframes recording-blink { 50% { opacity: .35; } }
 /* 세션 보는 중(spec-embedded-sessions E2): 머리에 표시하고, 세션 색으로 테두리를 둔다 */
 #viewing { display: flex; align-items: center; gap: 8px; margin: 0 0 4px auto; padding: 3px 4px 3px 10px; border-radius: 6px; background: var(--session-tint); color: var(--session); font-weight: 600; white-space: nowrap; }
 #viewing[hidden] { display: none; }

@@ -14,6 +14,7 @@ import type { TabAction } from './appMenu';
 import type { BookmarkNode } from './bookmarks';
 import { pageContextMenu, viewingContextMenu, type PageMenuParams } from './pageMenu';
 import { stepZoom, zoomCss, zoomHost, zoomPercent } from './zoom';
+import type { RecordingShown } from './recording';
 
 /** 어두운 모드 탭 막대 색(Chrome Google Grey 900). human.css의 --frame 어두운 값과 같다 */
 export const DARK_FRAME_COLOR = '#202124';
@@ -85,6 +86,10 @@ export interface HumanWindow {
   sessionRightClick(sessionId: string, contents: Electron.WebContents, x: number, y: number): void;
   /** 찾기 상태(시험 진단 findState, 카드 20261128-find-zoom) */
   findState(): { active: boolean; searched: ('human' | 'session' | 'other')[]; cleared: number };
+  /** 녹화할 탭: 내 탭을 보는 중이면 보이는 내 탭(id와 내용). 세션을 보는 중이면 없다(작업 20261201-recording) */
+  recordTarget(): { tabId: number; contents: Electron.WebContents } | undefined;
+  /** 녹화 중 표시(탭 막대의 빨간 표시·경과 시간, 녹화 중인 탭의 빨간 점). null이면 끈다 */
+  showRecording(s: RecordingShown | null): void;
 }
 
 export interface HumanWindowEvents {
@@ -572,6 +577,17 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     lastApprovals = approvals;
     if (!win.isDestroyed()) win.webContents.send('human:approvals', approvals);
   };
+  let lastRecording: RecordingShown | null = null;
+  const showRecording = (r: RecordingShown | null) => {
+    lastRecording = r;
+    if (!win.isDestroyed()) win.webContents.send('human:recording', r);
+  };
+  const recordTarget = () => {
+    if (viewing !== null) return undefined; // 세션 탭은 녹화하지 않는다(spec-recording 범위)
+    const tabId = tabs.state().activeId;
+    const contents = tabId === null ? undefined : tabs.contentsOf(tabId);
+    return tabId === null || !contents || contents.isDestroyed() ? undefined : { tabId, contents };
+  };
   let lastTheme: ThemeMode | undefined;
   let lastUpdate: UpdateState = { state: 'none' };
   const showUpdate = (s: UpdateState) => {
@@ -589,6 +605,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     if (lastTheme) win.webContents.send('human:theme', lastTheme);
     win.webContents.send('human:update', lastUpdate);
     win.webContents.send('human:bookmarks', lastBookmarks);
+    win.webContents.send('human:recording', lastRecording);
   });
   win.on('closed', () => ipcMain.off('human:command', onCommand));
 
@@ -641,6 +658,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     restack,
     tabFocused,
     sessionRightClick,
+    recordTarget,
+    showRecording,
     findState: () => {
       // 부른 탭이 어느 묶음에 있는지로 가른다(코드가 세션 탭에 찾으면 session으로 드러난다)
       const kind = (id: number) => (tabs.webContentsIds.includes(id) ? 'human' as const

@@ -43,6 +43,10 @@ if (isHumanUi) contextBridge.exposeInMainWorld('humanApi', {
   onZoomNotice: (listener: (percent: number) => void) => {
     ipcRenderer.on('human:zoomNotice', (_e, percent: number) => listener(percent));
   },
+  /** 녹화 중 표시(작업 20261201-recording): 녹화하는 내 탭 id와 시작 시각. null이면 끈다 */
+  onRecording: (listener: (r: { target: number; startedAt: number } | null) => void) => {
+    ipcRenderer.on('human:recording', (_e, r: { target: number; startedAt: number } | null) => listener(r));
+  },
   /** 지금 화면 모드(카드 20261123-theme-mode) */
   onTheme: (listener: (mode: string) => void) => {
     ipcRenderer.on('human:theme', (_e, mode: string) => listener(mode));
