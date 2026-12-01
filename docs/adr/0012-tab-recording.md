@@ -20,6 +20,7 @@
 5. **R4는 "오류 없이 저장, 영상 있음, 소리 트랙은 무음"(사람 결정 2026-12-01).** 시작 때 소리가 없다고 소리 트랙을 빼면 나중에 소리가 나는 페이지(회의)의 소리를 잃는다.
 6. **비트레이트 상한은 두지 않는다.** Chromium이 적용하지 않는다. 파일 크기(1시간 약 2GB)는 알려진 대가로 남긴다.
 7. **MP4를 녹화할 수 없는 곳(Linux Electron 45: `isTypeSupported('video/mp4;codecs=avc1,mp4a.40.2')` false, Docker noble 컨테이너에서 확인)에서는 녹화하지 않고 알린다(spec R7, 사람 결정 2026-12-01).** WebM으로 바꿔 저장하지 않는다(회사 PC는 Mac, OS마다 기능이 갈리지 않게). 녹화 E2E(R1~R6)는 macOS `npm test`에서, Linux CI E2E는 R7을 본다.
+8. **탭 소리는 처리하지 않고 받는다(`echoCancellation`·`noiseSuppression`·`autoGainControl` false).** 기본값으로 받으면 일정한 소리를 잡음으로 보고 줄였다(E2E R1에서 440Hz 소리가 3초 사이에 RMS 0.23 → 0.02, 2026-12-01). 회의 소리·음악을 들은 그대로 남긴다.
 
 ## 결과
 - 녹화 중인 탭은 숨겨도 그려지므로 ADR-0009의 구석 1px 배치와 상관이 없다.
