@@ -70,6 +70,10 @@ export async function connect(deps: AttachDeps): Promise<HeldSession> {
 export const mcpArgs = (browserUrl: string): string[] =>
   ['--browserUrl', browserUrl, '--no-usage-statistics', '--no-performance-crux'];
 
+/** 로그인 화면을 만났을 때 할 일(20261201-login-guide). 로그인은 사람 탭과 같은 파티션이라 사람이 로그인하면 세션 탭도 로그인된다(spec R2) */
+export const LOGIN_GUIDE_LINE =
+  '- 로그인 화면(로그인 폼, SSO, 인증 코드 입력)을 만나면 비밀번호나 인증 코드를 넣지 않고 로그인 폼을 제출하지 않는다. 사람에게 어느 사이트인지 말하고 사람 창에서 그 사이트에 로그인해 달라고 부탁한다. 사람이 로그인했다고 하면 같은 주소를 다시 연다. 로그인은 사람 탭과 공유되므로 다시 열면 로그인된 상태다.';
+
 /**
  * 이 브라우저를 쓰는 Claude가 알아야 할 것(spec-company-setup B5).
  * 붙이기 명령이 MCP initialize 응답의 instructions 앞에 붙인다. 사실만 적는다(앱 동작은 docs/spec.md·ADR-0005)
@@ -78,6 +82,7 @@ export const AGENT_BROWSER_GUIDE = [
   'agent-browser: 이 MCP 서버는 사람이 쓰는 Agent Browser 앱 안의, 이 세션 전용 탭 묶음 하나에 붙어 있다. 이 탭들은 따로 창을 띄우지 않고 사람 창 안에 있다.',
   '- 보이는 탭은 이 세션 전용 탭뿐이다. 사람의 탭이나 다른 Claude 세션의 탭은 보이지 않고 다룰 수 없다.',
   '- 이 탭들은 사람의 회사 계정 로그인(쿠키)을 함께 쓴다. 사람이 오른쪽 패널에서 이 세션을 골라 지켜볼 수 있고, 여기서 한 행동은 실제 계정에서 일어난다.',
+  LOGIN_GUIDE_LINE,
   '- 폼 제출(POST)과 다운로드는 사람이 사람 창에서 허용해야 진행된다. 그동안 도구가 기다리거나 시간이 걸릴 수 있다. 거부되면 다시 시도하지 말고 사람에게 알린다.',
   '- 이 허용 창은 보조 장치다. 페이지 이동으로 일어나는 POST만 묻고, 페이지 스크립트의 fetch·XHR·sendBeacon 요청과 서비스 워커를 거친 요청은 묻지 않는다. 실제 계정에 영향을 주는 행동(보내기, 결제, 삭제, 설정 변경)인지는 스스로 판단하고, 확실하지 않으면 먼저 사람에게 묻는다.',
   '- 탭을 여러 개 쓸 수 있다. 여러 URL을 함께 다루거나 비교할 때는 한 탭에서 차례로 이동하지 말고 new_page로 URL마다 탭을 열고, select_page로 오가며, 다 쓴 탭은 close_page로 닫는다. 사람은 패널에서 이 탭들을 함께 본다.',
