@@ -6,10 +6,14 @@ import { basename, join } from 'node:path';
  * 이름은 지역 시각으로 "Agent Browser 캡처 YYYY-MM-DD HH.MM.SS.png". 같은 이름이 있으면 " (2)", " (3)"…을 붙인다.
  */
 const pad = (n: number) => String(n).padStart(2, '0');
-export function captureFileName(at: Date, n = 1): string {
+/** 지역 시각 "YYYY-MM-DD HH.MM.SS"와 둘째부터 " (n)". 캡처·녹화 파일 이름이 함께 쓴다 */
+export function stampedName(prefix: string, at: Date, n: number, ext: string): string {
   const day = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
   const time = `${pad(at.getHours())}.${pad(at.getMinutes())}.${pad(at.getSeconds())}`;
-  return `Agent Browser 캡처 ${day} ${time}${n > 1 ? ` (${n})` : ''}.png`;
+  return `${prefix} ${day} ${time}${n > 1 ? ` (${n})` : ''}.${ext}`;
+}
+export function captureFileName(at: Date, n = 1): string {
+  return stampedName('Agent Browser 캡처', at, n, 'png');
 }
 
 /** 같은 초에 이름을 바꿔 가며 시도할 최대 수. 넘으면 마지막 오류를 그대로 던진다 */
