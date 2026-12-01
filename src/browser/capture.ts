@@ -17,7 +17,7 @@ const MAX_SAME_NAME_TRIES = 100;
 
 /**
  * 덮어쓰지 않고 저장한다. 있는지 먼저 보고 쓰면 동시에 두 번 저장할 때 겹치므로, 없을 때만 만드는 쓰기('wx')로
- * 시도하고 이미 있으면(EEXIST) 다음 번호로 한다. 그 밖의 오류(권한·폴더 없음)는 바로 던진다. 저장한 경로를 돌려준다
+ * 시도하고 이미 있으면(EEXIST) 다음 번호로 한다. 폴더가 없으면 먼저 만든다. 그 밖의 오류(권한, 폴더 자리에 파일)는 바로 던진다. 저장한 경로를 돌려준다
  */
 export async function saveCapture(dir: string, png: Buffer, at: Date): Promise<string> {
   await mkdir(dir, { recursive: true }); // 다운로드 폴더가 아직 없을 수 있다(파일 다운로드와 같이 만든다)

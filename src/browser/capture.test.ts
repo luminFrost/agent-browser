@@ -1,5 +1,5 @@
 // 작업 20261201-capture (docs/spec-capture.md) C1·C4: 캡처 파일 이름과 덮어쓰지 않는 저장
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -43,7 +43,22 @@ describe('덮어쓰지 않는 저장 (C4)', () => {
   it('폴더를 만들 수도 쓸 수도 없으면 오류를 던진다(EEXIST가 아닌 오류는 다른 이름으로 다시 하지 않는다)', async () => {
     const file = join(mkdtempSync(join(tmpdir(), 'cap-')), 'not-a-dir');
     writeFileSync(file, 'x');
-    await expect(saveCapture(join(file, 'sub'), png('a'), AT)).rejects.toThrow(/ENOTDIR|EEXIST/);
+    await expect(saveCapture(join(file, 'sub'), png('a'), AT)).rejects.toThrow(/ENOTDIR/);
+  });
+  it('쓰기가 EEXIST 아닌 오류면 다음 번호로 다시 하지 않고 바로 던진다', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cap-'));
+    // 첫 이름 자리에 폴더가 있으면 그 이름은 EEXIST, 그래서 " (2)"로 간다. " (2)" 자리를 읽기 전용 폴더 아래 파일로 막을 수는 없으니
+    // 폴더 자체를 읽기 전용으로 해 쓰기가 EACCES가 되게 한다
+    chmodSync(dir, 0o555);
+    try {
+      const err = await saveCapture(dir, png('a'), AT).then(() => undefined, (e: NodeJS.ErrnoException) => e);
+      expect(err?.code).toMatch(/EACCES|EPERM/);
+      // 다른 이름으로 다시 하지 않았다: 오류가 첫 이름(번호 없음)에서 났다
+      expect(err?.path).toBe(join(dir, captureFileName(AT)));
+      expect(readdirSync(dir)).toEqual([]);
+    } finally {
+      chmodSync(dir, 0o755);
+    }
   });
 });
 

@@ -141,6 +141,17 @@ test('C5: 다운로드 폴더에 쓸 수 없으면 앱이 멈추지 않고 이�
   await nextCapture();
 });
 
+test('C5: 다운로드 폴더가 아직 없으면 만들고 저장한다(파일 다운로드와 같이)', async () => {
+  await app.stop();
+  const missing = join(tempDir('cap-dl-'), 'not-yet', 'Downloads');
+  app = await launch({ hidden: false, downloadsDir: missing });
+  await go('/color?c=ff0000');
+  await menu('capture');
+  const name = await waitFor(async () => { try { return readdirSync(missing).find((f) => CAPTURE_NAME.test(f)); } catch { return undefined; } }, '없던 폴더에 저장');
+  expect(near(center(readPng(readFileSync(join(missing, name)))), RED)).toBe(true);
+  await waitFor(async () => (await toast()).includes(name), '저장 알림');
+});
+
 test('C6: 에이전트는 기존 take_screenshot으로 자기 세션 탭을 찍는다(화면에 보이지 않는 세션이어도 멈추지 않는다)', async () => {
   await go('/color?c=ff0000');
   const a = await createSession(app);
