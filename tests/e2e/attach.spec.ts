@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSession, launch, sessionIds, waitFor } from './helpers';
 import { McpClient } from './mcpClient';
-import { AGENT_BROWSER_GUIDE } from '../../src/attach/attach';
+import { AGENT_BROWSER_GUIDE, LOGIN_GUIDE_LINE } from '../../src/attach/attach';
 import { startTestServer, type TestServer } from '../fixtures/server';
 import type { RunningApp } from '../../src/launcher/app';
 
@@ -99,6 +99,14 @@ test('B5(spec-company-setup): initialize 응답 안내에 agent-browser 사용 �
   if (original) expect(instructions).toContain(original);
   // 안내를 붙여도 도구는 그대로 쓴다
   expect(await mcp.tool('list_pages')).toContain('about:blank');
+});
+
+test('C2(20261201-login-guide): 붙이기 명령으로 받은 initialize 안내에 로그인 화면 줄이 그대로 들어 있다', async () => {
+  const mcp = await attach();
+  const lines = (mcp.initResult.instructions ?? '').split('\n');
+  // 전제: 줄 자체가 비어 있지 않고 로그인 안내다(빈 상수로 헛통과하지 않게)
+  expect(LOGIN_GUIDE_LINE).toMatch(/로그인 화면.*사람 창에서.*같은 주소를 다시/);
+  expect(lines).toContain(LOGIN_GUIDE_LINE);
 });
 
 test('L1: 붙이기 명령의 세션 이름은 실행 폴더(Claude Code 프로젝트) 이름, AGENT_BROWSER_LABEL이 있으면 그것', async () => {

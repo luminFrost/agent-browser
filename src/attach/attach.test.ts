@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_BROWSER_GUIDE, sessionLabel, APP_READY_WAIT_MS, connect, initializeId, mcpArgs, withGuide, type AttachDeps, type HeldSession } from './attach';
+import { AGENT_BROWSER_GUIDE, LOGIN_GUIDE_LINE, sessionLabel, APP_READY_WAIT_MS, connect, initializeId, mcpArgs, withGuide, type AttachDeps, type HeldSession } from './attach';
 
 const CONTROL = { port: 1234, token: 't' };
 const held = (id = 's1'): HeldSession => ({ id, browserUrl: `http://127.0.0.1:9/${id}/`, close: () => undefined, closed: new Promise(() => undefined) });
@@ -95,6 +95,12 @@ describe('쓸 때 알 것을 initialize 응답에 덧붙임 (spec-company-setup 
     expect(initializeId(JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'initialize', params: {} }))).toBe(7);
     expect(initializeId(JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'tools/list' }))).toBeUndefined();
     expect(initializeId('garbage')).toBeUndefined();
+  });
+
+  it('C1(20261201-login-guide): 로그인 화면이면 직접 로그인하지 않고 사람에게 사람 창 로그인을 부탁한 뒤 다시 연다는 줄이 안내에 있다', () => {
+    const lines = AGENT_BROWSER_GUIDE.split('\n');
+    expect(lines).toContain(LOGIN_GUIDE_LINE);
+    for (const must of ['로그인 화면', '비밀번호', '인증 코드', '제출하지 않는다', '어느 사이트', '사람 창에서', '로그인해 달라고', '같은 주소를 다시', '공유']) expect(LOGIN_GUIDE_LINE).toContain(must);
   });
 
   it('안내에 이 브라우저를 쓸 때 알아야 할 것이 있다', () => {
