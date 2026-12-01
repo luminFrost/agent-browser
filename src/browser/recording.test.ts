@@ -1,5 +1,6 @@
 // 작업 20261201-recording (docs/spec-recording.md, ADR-0012): 녹화 파일 이름·임시 파일 마무리·알림 글·녹화 상태
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -64,6 +65,17 @@ describe('임시 파일에 이어 쓰고 최종 이름으로 (R1·R5, ADR-0012 2
       const err = await openRecordingFile(dir, AT).then(() => undefined, (e: NodeJS.ErrnoException) => e);
       expect(err?.code).toMatch(/EACCES|EPERM/);
     } finally { chmodSync(dir, 0o755); }
+  });
+  it('하드 링크를 못 하는 폴더에서 복사가 중간에 실패하면 잘린 파일을 최종 이름으로 남기지 않는다(검증 1회차 지적)', async () => {
+    const dir = tmp();
+    const f = await openRecordingFile(dir, AT, {
+      link: async () => { throw errno('EXDEV'); },
+      copyFile: async (_from, to) => { await writeFile(to, 'hal'); throw errno('ENOSPC'); },
+    });
+    await f.append(Buffer.from('half-and-more'));
+    const err = await f.finish().then(() => undefined, (e: NodeJS.ErrnoException) => e);
+    expect(err?.code).toBe('ENOSPC');
+    expect(existsSync(join(dir, NAME)), '잘린 최종 파일 없음').toBe(false);
   });
   it('abort는 임시 파일을 지우고 최종 파일을 만들지 않는다', async () => {
     const dir = tmp();
@@ -239,6 +251,21 @@ describe('녹화 상태 (R1·R3·R5·R6·R7)', () => {
     await c.whenIdle();
     expect(readdirSync(dir)).toEqual([]);
     expect(notices).toEqual(['녹화한 내용이 없어 저장하지 않았습니다']);
+  });
+  it('녹화기를 띄우다 바로 예외가 나도 녹화가 굳지 않는다: 알리고, 임시 파일을 지우고, 다시 시작할 수 있다(검증 1회차 지적)', async () => {
+    const dir = tmp();
+    const { deps, shown, notices, recorders } = fakeDeps(dir);
+    let throws = true;
+    const c = new RecordingController({ ...deps, startRecorder: (t, e) => { if (throws) throw new Error('view 실패'); return deps.startRecorder(t, e); } });
+    await c.start(1);
+    await c.whenIdle();
+    expect(c.active).toBe(false);
+    expect(notices).toEqual(['녹화를 저장하지 못했습니다: view 실패']);
+    expect(shown.at(-1)).toBeNull();
+    expect(readdirSync(dir)).toEqual([]);
+    throws = false;
+    await c.start(2);
+    expect(recorders).toHaveLength(1);
   });
   it('시작 중에 중지하면 녹화기에 바로 멈추라고 한다', async () => {
     const { deps, recorders } = fakeDeps(tmp());

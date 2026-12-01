@@ -30,8 +30,13 @@ export interface RecordingFile {
   abort(): Promise<void>;
 }
 
+/** 최종 이름으로 옮기는 파일 연산(시험이 링크 불가·복사 중 실패를 흉내 낼 때 바꾼다) */
+export interface PlaceOps {
+  link(from: string, to: string): Promise<void>;
+  copyFile(from: string, to: string, mode: number): Promise<void>;
+}
 /** 다운로드 폴더에 숨은 임시 파일을 만든다(폴더가 없으면 만든다). 쓸 수 없으면 여기서 오류(녹화를 시작하지 않는다, R5) */
-export async function openRecordingFile(dir: string, at: Date): Promise<RecordingFile> {
+export async function openRecordingFile(dir: string, at: Date, ops: PlaceOps = { link, copyFile }): Promise<RecordingFile> {
   await mkdir(dir, { recursive: true });
   let handle: FileHandle | undefined;
   let part = '';
@@ -52,7 +57,7 @@ export async function openRecordingFile(dir: string, at: Date): Promise<Recordin
     for (let n = 1; ; n++) {
       const path = join(dir, recordingFileName(at, n));
       try {
-        await link(part, path);
+        await ops.link(part, path);
         return path;
       } catch (e) {
         const code = (e as NodeJS.ErrnoException).code ?? '';
@@ -60,10 +65,13 @@ export async function openRecordingFile(dir: string, at: Date): Promise<Recordin
         if (!NO_LINK.has(code)) throw e;
       }
       try {
-        await copyFile(part, path, constants.COPYFILE_EXCL);
+        await ops.copyFile(part, path, constants.COPYFILE_EXCL);
         return path;
       } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || n >= MAX_SAME_NAME_TRIES) throw e;
+        const code = (e as NodeJS.ErrnoException).code;
+        // 복사가 중간에 실패하면(ENOSPC 등) 잘린 파일이 최종 이름으로 남지 않게 지운다. EEXIST면 그 파일은 남의 것이라 건드리지 않는다
+        if (code !== 'EEXIST') await unlink(path).catch(() => undefined);
+        if (code !== 'EEXIST' || n >= MAX_SAME_NAME_TRIES) throw e;
       }
     }
   };
@@ -167,7 +175,7 @@ export class RecordingController {
     }
     const file = run.file;
     const mine = (fn: () => void) => () => { if (this.current === run && !run.ending) fn(); };
-    run.handle = this.deps.startRecorder(target, {
+    const events: RecorderEvents = {
       started: mine(() => this.deps.show({ target, startedAt: at.getTime() })),
       chunk: (data) => {
         if (this.current !== run || run.ending || run.writeError) return;
@@ -180,7 +188,14 @@ export class RecordingController {
       },
       done: mine(() => { void this.finish(run); }),
       failed: (reason) => { if (this.current === run && !run.ending) void this.fail(run, reason); },
-    });
+    };
+    try {
+      run.handle = this.deps.startRecorder(target, events);
+    } catch (e) {
+      // 녹화기를 띄우지 못하면 "진행 중"으로 굳지 않게 끝낸다(검증 1회차 지적)
+      await this.fail(run, { error: e as Error });
+      return;
+    }
     if (run.stopRequested) this.sendStop(run);
   }
 
