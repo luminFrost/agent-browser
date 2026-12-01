@@ -106,6 +106,14 @@ function fakeDeps(dir: string) {
   return { deps, shown, notices, recorders };
 }
 const tick = () => new Promise((r) => setImmediate(r));
+/** 파일 내용이 그 글자가 될 때까지 기다린다(쓰기는 비동기다) */
+async function waitWritten(path: string, text: string) {
+  for (let i = 0; i < 200; i++) {
+    if (existsSync(path) && readFileSync(path, 'utf8') === text) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error(`써지지 않음: ${path}`);
+}
 
 describe('녹화 상태 (R1·R3·R5·R6·R7)', () => {
   it('시작 → 녹화기가 시작을 알리면 표시 → 중지 → 마지막 조각 뒤 저장·알림·표시 끔', async () => {
@@ -179,7 +187,7 @@ describe('녹화 상태 (R1·R3·R5·R6·R7)', () => {
     await c.start(1);
     recorders[0].events.started();
     recorders[0].events.chunk(Buffer.from('50분'));
-    await tick();
+    await waitWritten(join(dir, NAME), '50분'); // 첫 조각이 실제로 써진 뒤에 디스크가 찬다(한 틱으로는 부족할 때가 있었다)
     full = true;
     recorders[0].events.chunk(Buffer.from('x'));
     await tick();
@@ -363,7 +371,7 @@ describe('쓰기 실패로 멈출 때도 중지 상한 (검증 4회차 지적, A
     await c.start(1);
     recorders[0].events.started();
     recorders[0].events.chunk(Buffer.from('a'));
-    await tick();
+    await waitWritten(join(dir, NAME), 'a');
     full = true;
     recorders[0].events.chunk(Buffer.from('b'));
     await c.whenIdle();
