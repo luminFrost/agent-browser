@@ -7,6 +7,7 @@
 - 파일 형식: MP4(H.264 + AAC). Electron 45(Chromium 156)의 `MediaRecorder.isTypeSupported('video/mp4;codecs=avc1,mp4a.40.2')`가 true임을 확인(2026-12-01).
 - 위험 처리: 녹화 중 표시만(탭 막대의 빨간 표시·경과 시간, 녹화 중인 탭의 빨간 점). 참석자 동의는 사람이 챙긴다.
 - 확인 방법·대상: 아래 "확인 방법". macOS arm64가 대상, Linux는 CI E2E만.
+- (검증 3회차 뒤 2026-12-01) 저장 방식: 숨은 임시 파일에 쓰고 끝에 옮기던 것을, 처음부터 보이는 최종 이름 파일에 이어 쓰는 것으로 바꿈. 어느 길로 끝나든 쓴 데까지 재생되는 파일이 남는다(사람 결정, ADR-0012 2).
 - (수행 중 2026-12-01) Linux Electron은 MP4 녹화를 지원하지 않는다(`isTypeSupported` false, WebM만 true). 녹화 E2E(R1~R6)는 macOS에서 `npm test`로 돌고, Linux E2E는 R7(녹화할 수 없다는 알림)을 본다. CI는 그대로(사람 결정, ADR-0012).
 
 ## 가치

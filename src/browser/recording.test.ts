@@ -1,17 +1,18 @@
-// 작업 20261201-recording (docs/spec-recording.md, ADR-0012): 녹화 파일 이름·임시 파일 마무리·알림 글·녹화 상태
+// 작업 20261201-recording (docs/spec-recording.md, ADR-0012): 녹화 파일 이름·최종 이름 파일에 이어 쓰기·알림 글·녹화 상태·종료 판단
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  openRecordingFile, quitAction, recordingFileName, recordingNotice, RecordingController, type RecorderEvents, type RecordingShown,
+  failureReason, openRecordingFile, quitAction, recordingFileName, recordingNotice, RecordingController, type RecorderEvents, type RecordingShown,
 } from './recording';
 
 const AT = new Date(2026, 11, 1, 9, 5, 3); // 지역 시각 2026-12-01 09:05:03
 const NAME = 'Agent Browser 녹화 2026-12-01 09.05.03.mp4';
 const tmp = () => mkdtempSync(join(tmpdir(), 'rec-'));
 const errno = (code: string) => Object.assign(new Error(code), { code });
+const PERMISSION = '다운로드 폴더에 쓸 권한이 없습니다. 폴더 권한을 확인한 뒤 다시 녹화하세요';
+const NO_SPACE = '디스크 공간이 부족합니다. 공간을 비운 뒤 다시 녹화하세요';
 
 describe('녹화 파일 이름 (R1)', () => {
   it('지역 시각으로 "Agent Browser 녹화 YYYY-MM-DD HH.MM.SS.mp4", 둘째부터 " (n)"', () => {
@@ -20,43 +21,34 @@ describe('녹화 파일 이름 (R1)', () => {
   });
 });
 
-describe('임시 파일에 이어 쓰고 최종 이름으로 (R1·R5, ADR-0012 2)', () => {
-  it('조각을 부른 차례대로 이어 쓰고, 끝나면 최종 이름만 남는다(임시 파일 없음)', async () => {
+describe('최종 이름 파일에 바로 이어 쓰기 (R1·R3·R5, ADR-0012 2)', () => {
+  it('처음부터 최종 이름(숨은 임시 파일 없음)에 부른 차례대로 이어 쓴다', async () => {
     const dir = tmp();
     const f = await openRecordingFile(dir, AT);
-    expect(readdirSync(dir), '쓰는 동안은 숨은 임시 파일').toEqual([`.${NAME}.part`]);
+    expect(f.path).toBe(join(dir, NAME));
+    expect(readdirSync(dir), '쓰는 동안에도 보이는 최종 이름 하나').toEqual([NAME]);
     // 기다리지 않고 잇달아 불러도 차례가 바뀌지 않는다(조각 순서가 바뀌면 영상이 깨진다)
-    const writes = ['a', 'bb', 'ccc', 'dddd'].map((s) => f.append(Buffer.from(s)));
-    await Promise.all(writes);
-    const path = await f.finish();
-    expect(path).toBe(join(dir, NAME));
-    expect(readFileSync(path, 'utf8')).toBe('abbcccdddd');
+    await Promise.all(['a', 'bb', 'ccc', 'dddd'].map((s) => f.append(Buffer.from(s))));
+    expect(readFileSync(f.path, 'utf8'), '쓴 만큼은 끝나기 전에도 파일에 있다').toBe('abbcccdddd');
+    await f.close();
     expect(readdirSync(dir)).toEqual([NAME]);
   });
-  it('같은 이름이 있으면 덮어쓰지 않고 " (2)"로 남긴다', async () => {
+  it('같은 이름이 있으면 덮어쓰지 않고 " (2)"로 연다. 같은 초에 함께 열어도 겹치지 않는다', async () => {
     const dir = tmp();
     writeFileSync(join(dir, NAME), 'old');
-    const f = await openRecordingFile(dir, AT);
-    await f.append(Buffer.from('new'));
-    const path = await f.finish();
-    expect(path).toBe(join(dir, recordingFileName(AT, 2)));
-    expect(readFileSync(join(dir, NAME), 'utf8'), '있던 파일 그대로').toBe('old');
-    expect(readFileSync(path, 'utf8')).toBe('new');
-  });
-  it('같은 초에 두 녹화를 함께 열어도 임시 파일이 겹치지 않는다', async () => {
-    const dir = tmp();
     const [a, b] = await Promise.all([openRecordingFile(dir, AT), openRecordingFile(dir, AT)]);
     await a.append(Buffer.from('A'));
     await b.append(Buffer.from('B'));
-    const paths = [await a.finish(), await b.finish()];
-    expect(paths.map((p) => readFileSync(p, 'utf8')).sort()).toEqual(['A', 'B']);
-    expect(readdirSync(dir).sort()).toEqual([NAME, recordingFileName(AT, 2)].sort());
+    await Promise.all([a.close(), b.close()]);
+    expect(readFileSync(join(dir, NAME), 'utf8'), '있던 파일 그대로').toBe('old');
+    expect([a.path, b.path].sort()).toEqual([join(dir, recordingFileName(AT, 2)), join(dir, recordingFileName(AT, 3))]);
+    expect([a.path, b.path].map((p) => readFileSync(p, 'utf8')).sort()).toEqual(['A', 'B']);
   });
   it('다운로드 폴더가 없으면 만든다', async () => {
     const dir = join(tmp(), 'Downloads', 'new');
     const f = await openRecordingFile(dir, AT);
-    expect(existsSync(join(dir, `.${NAME}.part`))).toBe(true);
-    await f.abort();
+    expect(existsSync(f.path)).toBe(true);
+    await f.remove();
   });
   it('쓸 수 없는 폴더면 여는 때 오류(녹화를 시작하지 않는다, R5)', async () => {
     const dir = tmp();
@@ -66,37 +58,36 @@ describe('임시 파일에 이어 쓰고 최종 이름으로 (R1·R5, ADR-0012 2
       expect(err?.code).toMatch(/EACCES|EPERM/);
     } finally { chmodSync(dir, 0o755); }
   });
-  it('하드 링크를 못 하는 폴더에서 복사가 중간에 실패하면 잘린 파일을 최종 이름으로 남기지 않는다(검증 1회차 지적)', async () => {
-    const dir = tmp();
-    const f = await openRecordingFile(dir, AT, {
-      link: async () => { throw errno('EXDEV'); },
-      copyFile: async (_from, to) => { await writeFile(to, 'hal'); throw errno('ENOSPC'); },
-    });
-    await f.append(Buffer.from('half-and-more'));
-    const err = await f.finish().then(() => undefined, (e: NodeJS.ErrnoException) => e);
-    expect(err?.code).toBe('ENOSPC');
-    expect(existsSync(join(dir, NAME)), '잘린 최종 파일 없음').toBe(false);
-  });
-  it('abort는 임시 파일을 지우고 최종 파일을 만들지 않는다', async () => {
+  it('remove는 닫고 파일을 지운다(빈 녹화)', async () => {
     const dir = tmp();
     const f = await openRecordingFile(dir, AT);
-    await f.append(Buffer.from('x'));
-    await f.abort();
+    await f.remove();
     expect(readdirSync(dir)).toEqual([]);
   });
 });
 
-describe('녹화 알림 글 (R1·R5·R7)', () => {
-  it('저장·실패·지원 안 함', () => {
+describe('알림 글: 한국어 이유와 할 일 (R1·R5·R7, ADR-0012 10)', () => {
+  it('저장·지원 안 함·빈 녹화', () => {
     expect(recordingNotice({ path: `/d/${NAME}` })).toBe(`녹화를 저장했습니다: ${NAME}`);
-    expect(recordingNotice({ error: errno('EACCES') })).toBe('녹화를 저장하지 못했습니다: EACCES');
-    expect(recordingNotice({ error: new Error('녹화기 오류') })).toBe('녹화를 저장하지 못했습니다: 녹화기 오류');
     expect(recordingNotice({ unsupported: true })).toBe('이 기기에서는 MP4로 녹화할 수 없습니다');
     expect(recordingNotice({ empty: true })).toBe('녹화한 내용이 없어 저장하지 않았습니다');
   });
+  it('녹화하지 못함(남은 것 없음)과 중간에 멈춤(쓴 데까지 남음)', () => {
+    expect(recordingNotice({ error: errno('EACCES') })).toBe(`녹화하지 못했습니다: ${PERMISSION}`);
+    expect(recordingNotice({ error: errno('ENOSPC'), path: `/d/${NAME}` })).toBe(`녹화가 중간에 멈췄습니다: ${NO_SPACE}. 거기까지는 저장했습니다: ${NAME}`);
+  });
+  it('오류 코드를 쉬운 말로. 영어 메시지는 보이지 않는다', () => {
+    expect(failureReason(errno('EPERM'))).toBe(PERMISSION);
+    expect(failureReason(errno('EROFS'))).toBe(PERMISSION);
+    expect(failureReason(errno('ENOSPC'))).toBe(NO_SPACE);
+    expect(failureReason(errno('ENOENT'))).toBe('다운로드 폴더를 찾을 수 없습니다. 폴더를 확인한 뒤 다시 녹화하세요');
+    expect(failureReason(errno('EIO'))).toBe('파일을 쓰지 못했습니다(EIO). 다시 녹화해 보세요');
+    expect(failureReason(new Error('녹화를 시작하지 못했습니다'))).toBe('녹화를 시작하지 못했습니다');
+    expect(failureReason(new Error('Permission denied'))).toBe('녹화기에 문제가 생겼습니다. 다시 녹화해 보세요');
+  });
 });
 
-/** 녹화기 흉내: 시작하면 events를 손에 쥐고, stop이 불린 횟수를 센다 */
+/** 녹화기 흉내: 시작하면 events를 손에 쥐고, stop·cancel이 불린 횟수를 센다 */
 function fakeDeps(dir: string) {
   const shown: (RecordingShown | null)[] = [];
   const notices: string[] = [];
@@ -172,46 +163,35 @@ describe('녹화 상태 (R1·R3·R5·R6·R7)', () => {
       const c = new RecordingController(deps);
       await c.start(1);
       expect(recorders).toHaveLength(0);
-      expect(notices[0]).toMatch(/^녹화를 저장하지 못했습니다: (EACCES|EPERM)$/);
+      expect(notices).toEqual([`녹화하지 못했습니다: ${PERMISSION}`]);
       expect(shown.filter((s) => s !== null)).toEqual([]);
       expect(c.active).toBe(false);
     } finally { chmodSync(dir, 0o755); }
   });
-  it('녹화 중 마무리 저장이 실패하면 이유를 알리고 표시를 끈다(R5)', async () => {
+  it('조각 쓰기가 실패하면(디스크 참) 녹화기를 멈추고, 그때까지 쓴 것은 남기고 이유와 파일 이름을 알린다(R5, 검증 3회차 지적)', async () => {
     const dir = tmp();
     const { deps, shown, notices, recorders } = fakeDeps(dir);
-    const c = new RecordingController(deps);
-    await c.start(1);
-    recorders[0].events.started();
-    recorders[0].events.chunk(Buffer.from('a'));
-    chmodSync(dir, 0o555); // 최종 이름을 만들 수 없게
-    try {
-      c.stop();
-      recorders[0].events.done();
-      await c.whenIdle();
-      expect(notices[0]).toMatch(/^녹화를 저장하지 못했습니다: (EACCES|EPERM)$/);
-      expect(shown.at(-1)).toBeNull();
-      expect(c.active).toBe(false);
-    } finally { chmodSync(dir, 0o755); }
-  });
-  it('조각 쓰기가 실패하면 녹화기를 멈추고, 끝나면 이유를 알린다(R5)', async () => {
-    const dir = tmp();
-    const { deps, notices, recorders } = fakeDeps(dir);
+    let full = false;
     const c = new RecordingController({ ...deps, open: async (d, at) => {
       const f = await openRecordingFile(d, at);
-      return { ...f, append: async () => { throw errno('ENOSPC'); } };
+      return { ...f, append: async (b: Buffer) => { if (full) throw errno('ENOSPC'); return f.append(b); } };
     } });
     await c.start(1);
     recorders[0].events.started();
-    recorders[0].events.chunk(Buffer.from('a'));
+    recorders[0].events.chunk(Buffer.from('50분'));
+    await tick();
+    full = true;
+    recorders[0].events.chunk(Buffer.from('x'));
     await tick();
     expect(recorders[0].stops, '쓰기 오류면 녹화기를 멈춘다').toBe(1);
     recorders[0].events.done();
     await c.whenIdle();
-    expect(notices).toEqual(['녹화를 저장하지 못했습니다: ENOSPC']);
-    expect(readdirSync(dir), '임시 파일을 지운다').toEqual([]);
+    expect(readFileSync(join(dir, NAME), 'utf8'), '쓴 데까지 남는다').toBe('50분');
+    expect(notices).toEqual([`녹화가 중간에 멈췄습니다: ${NO_SPACE}. 거기까지는 저장했습니다: ${NAME}`]);
+    expect(shown.at(-1)).toBeNull();
+    expect(c.active).toBe(false);
   });
-  it('녹화기가 실패하면(시작 전이든 후든) 임시 파일을 지우고 알린다. 지원하지 않으면 그 글(R7)', async () => {
+  it('녹화기가 실패하면: 받은 것이 없으면 파일을 지우고, 있으면 남긴다. 지원하지 않으면 그 글(R7)', async () => {
     const dir = tmp();
     const { deps, shown, notices, recorders } = fakeDeps(dir);
     const c = new RecordingController(deps);
@@ -220,12 +200,14 @@ describe('녹화 상태 (R1·R3·R5·R6·R7)', () => {
     await c.whenIdle();
     expect(notices).toEqual(['이 기기에서는 MP4로 녹화할 수 없습니다']);
     expect(shown.filter((s) => s !== null)).toEqual([]);
-    expect(readdirSync(dir)).toEqual([]);
+    expect(readdirSync(dir), '빈 파일은 지운다').toEqual([]);
     await c.start(2);
     recorders[1].events.started();
+    recorders[1].events.chunk(Buffer.from('q'));
     recorders[1].events.failed({ error: new Error('track') });
     await c.whenIdle();
-    expect(notices.at(-1)).toBe('녹화를 저장하지 못했습니다: track');
+    expect(notices.at(-1)).toBe(`녹화가 중간에 멈췄습니다: 녹화기에 문제가 생겼습니다. 다시 녹화해 보세요. 거기까지는 저장했습니다: ${NAME}`);
+    expect(readFileSync(join(dir, NAME), 'utf8')).toBe('q');
     expect(shown.at(-1)).toBeNull();
   });
   it('알림은 녹화마다 한 번만(done 뒤 failed·done이 또 와도)', async () => {
@@ -233,6 +215,7 @@ describe('녹화 상태 (R1·R3·R5·R6·R7)', () => {
     const c = new RecordingController(deps);
     await c.start(1);
     recorders[0].events.started();
+    recorders[0].events.chunk(Buffer.from('a'));
     recorders[0].events.done();
     recorders[0].events.done();
     recorders[0].events.failed({ error: new Error('late') });
@@ -252,15 +235,15 @@ describe('녹화 상태 (R1·R3·R5·R6·R7)', () => {
     expect(readdirSync(dir)).toEqual([]);
     expect(notices).toEqual(['녹화한 내용이 없어 저장하지 않았습니다']);
   });
-  it('녹화기를 띄우다 바로 예외가 나도 녹화가 굳지 않는다: 알리고, 임시 파일을 지우고, 다시 시작할 수 있다(검증 1회차 지적)', async () => {
+  it('녹화기를 띄우다 바로 예외가 나도 녹화가 굳지 않는다: 알리고, 빈 파일을 지우고, 다시 시작할 수 있다', async () => {
     const dir = tmp();
     const { deps, shown, notices, recorders } = fakeDeps(dir);
     let throws = true;
-    const c = new RecordingController({ ...deps, startRecorder: (t, e) => { if (throws) throw new Error('view 실패'); return deps.startRecorder(t, e); } });
+    const c = new RecordingController({ ...deps, startRecorder: (t, e) => { if (throws) throw new Error('Failed to create WebContentsView'); return deps.startRecorder(t, e); } });
     await c.start(1);
     await c.whenIdle();
     expect(c.active).toBe(false);
-    expect(notices).toEqual(['녹화를 저장하지 못했습니다: view 실패']);
+    expect(notices).toEqual(['녹화하지 못했습니다: 녹화기에 문제가 생겼습니다. 다시 녹화해 보세요']);
     expect(shown.at(-1)).toBeNull();
     expect(readdirSync(dir)).toEqual([]);
     throws = false;
@@ -274,26 +257,32 @@ describe('녹화 상태 (R1·R3·R5·R6·R7)', () => {
     c.stop();
     expect(recorders[0].stops).toBe(1);
   });
-  it('종료: 녹화 중이면 멈추고 저장을 기다린다. 상한을 넘으면 기다리지 않는다(R3)', async () => {
+  it('종료: 녹화 중이면 멈추고 끝을 기다린다. 상한을 넘으면 기다리지 않는다(R3). 그래도 쓴 것은 파일에 있다', async () => {
     const dir = tmp();
     const { deps, notices, recorders } = fakeDeps(dir);
     const c = new RecordingController(deps);
     expect(await c.finishForQuit(1000), '녹화 중이 아니면 바로').toBe('idle');
     await c.start(1);
     recorders[0].events.started();
+    recorders[0].events.chunk(Buffer.from('a'));
     const waiting = c.finishForQuit(1000);
     expect(recorders[0].stops).toBe(1);
     recorders[0].events.done();
     expect(await waiting).toBe('finished');
     expect(notices).toHaveLength(1);
-    await c.start(2);
+    const at2 = new Date(AT.getTime() + 60_000);
+    const c2 = new RecordingController({ ...deps, now: () => at2 });
+    await c2.start(2);
     recorders[1].events.started();
-    expect(await c.finishForQuit(20), '녹화기가 끝을 알리지 않으면 상한 뒤 그대로').toBe('timeout');
+    recorders[1].events.chunk(Buffer.from('kept'));
+    await tick();
+    expect(await c2.finishForQuit(20), '녹화기가 끝을 알리지 않으면 상한 뒤 그대로').toBe('timeout');
+    expect(readFileSync(join(dir, recordingFileName(at2)), 'utf8'), '상한을 넘겨도 쓴 데까지 보이는 파일로 남는다').toBe('kept');
   });
 });
 
-describe('녹화가 시작되지 않고 걸리면 (검증 2회차 지적, R5·R6 앱이 멈추지 않는다)', () => {
-  it('녹화기가 상한 안에 시작을 알리지 않으면 녹화기를 닫고, 임시 파일을 지우고, 알리고, 다시 시작할 수 있다', async () => {
+describe('녹화기가 답하지 않으면 (검증 2·3회차 지적, R5·R6 앱이 멈추지 않는다)', () => {
+  it('상한 안에 시작을 알리지 않으면 녹화기를 닫고, 빈 파일을 지우고, 알리고, 다시 시작할 수 있다', async () => {
     const dir = tmp();
     const { deps, notices, recorders } = fakeDeps(dir);
     const c = new RecordingController({ ...deps, startTimeoutMs: 30 });
@@ -302,18 +291,34 @@ describe('녹화가 시작되지 않고 걸리면 (검증 2회차 지적, R5·R6
     await c.whenIdle();
     expect(recorders[0].cancels).toBe(1);
     expect(c.active).toBe(false);
-    expect(notices).toEqual(['녹화를 저장하지 못했습니다: 녹화를 시작하지 못했습니다']);
+    expect(notices).toEqual(['녹화하지 못했습니다: 녹화를 시작하지 못했습니다']);
     expect(readdirSync(dir)).toEqual([]);
     await c.start(2);
     expect(recorders).toHaveLength(2);
   });
-  it('상한 안에 시작했으면 그 뒤로는 상한이 없다', async () => {
+  it('상한 안에 시작했으면 그 뒤로는 시작 상한이 없다', async () => {
     const { deps, notices, recorders } = fakeDeps(tmp());
     const c = new RecordingController({ ...deps, startTimeoutMs: 30 });
     await c.start(1);
     recorders[0].events.started();
     await new Promise((r) => setTimeout(r, 80));
     expect([c.active, recorders[0].cancels, notices]).toEqual([true, 0, []]);
+  });
+  it('중지 뒤 상한 안에 끝을 알리지 않으면 녹화기를 닫고 쓴 데까지 남긴 채 끝낸다. 다시 시작할 수 있다', async () => {
+    const dir = tmp();
+    const { deps, notices, recorders } = fakeDeps(dir);
+    const c = new RecordingController({ ...deps, stopTimeoutMs: 30 });
+    await c.start(1);
+    recorders[0].events.started();
+    recorders[0].events.chunk(Buffer.from('ok'));
+    c.stop();
+    await c.whenIdle();
+    expect(recorders[0].cancels).toBe(1);
+    expect(c.active).toBe(false);
+    expect(readFileSync(join(dir, NAME), 'utf8')).toBe('ok');
+    expect(notices).toEqual([`녹화가 중간에 멈췄습니다: 녹화기가 멈추지 않았습니다. 거기까지는 저장했습니다: ${NAME}`]);
+    await c.start(2);
+    expect(recorders).toHaveLength(2);
   });
 });
 
@@ -322,7 +327,7 @@ describe('앱 종료 판단 (R3, 검증 2회차 지적: 시스템 종료를 막�
   it('녹화 중이 아니면 그대로 끝낸다', () => {
     expect(quitAction({ ...base, recording: false })).toBe('allow');
   });
-  it('녹화 중이면 막고 저장을 기다린다. 기다리는 동안 다시 온 종료도 막는다. 다 되면 끝낸다', () => {
+  it('녹화 중이면 막고 끝을 기다린다. 기다리는 동안 다시 온 종료도 막는다. 다 되면 끝낸다', () => {
     expect(quitAction(base)).toBe('waitThenQuit');
     expect(quitAction({ ...base, state: 'waiting' })).toBe('hold');
     expect(quitAction({ ...base, state: 'ready' })).toBe('allow');

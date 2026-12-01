@@ -47,7 +47,9 @@ const indicator = () => ui<{ shown: boolean; time: string; dot: string; tabs: nu
 })()`);
 const activeTabId = () => ui<number>(`Number(document.querySelector('#tabs .tab.active')?.dataset.id)`);
 const recordings = () => readdirSync(downloads).filter((f) => RECORDING_NAME.test(f));
-const parts = () => readdirSync(downloads).filter((f) => f.endsWith('.part'));
+/** 숨은 파일(점으로 시작). 녹화는 처음부터 보이는 이름에 쓴다(ADR-0012 2) */
+const hidden = () => readdirSync(downloads).filter((f) => f.startsWith('.'));
+const PERMISSION_FAIL = /^녹화하지 못했습니다: 다운로드 폴더에 쓸 권한이 없습니다/;
 
 async function go(path: string) {
   const url = `${server.base}${path}`;
@@ -66,9 +68,14 @@ async function startRecording(): Promise<number> {
   return Date.now();
 }
 let seen = new Set<string>();
-/** 새 녹화 파일이 생기고 임시 파일이 사라질 때까지 기다려 읽는다 */
-async function nextRecording(): Promise<{ name: string; data: Buffer; info: Mp4Info }> {
-  const name = await waitFor(async () => (parts().length === 0 ? recordings().find((f) => !seen.has(f)) : undefined), '새 녹화 파일', 20_000);
+/**
+ * 녹화가 끝나기를 기다려 새 녹화 파일을 읽는다. 파일은 시작할 때부터 있으므로 끝남은 메뉴가 "녹화 시작"으로 돌아온 것으로 본다.
+ * 앱이 꺼진 뒤(종료 시험)에는 ended를 true로 준다
+ */
+async function nextRecording(ended?: () => Promise<boolean>): Promise<{ name: string; data: Buffer; info: Mp4Info }> {
+  await waitFor(ended ?? (async () => (await menuLabel('record')) === '녹화 시작'), '녹화가 끝남', 20_000);
+  const name = await waitFor(async () => recordings().find((f) => !seen.has(f)), '새 녹화 파일', 20_000);
+  expect(hidden(), '숨은 파일 없음').toEqual([]);
   seen.add(name);
   const data = readFileSync(join(downloads, name));
   return { name, data, info: readMp4(data) };
@@ -226,7 +233,7 @@ if (process.platform === 'darwin') {
     await app.stop();
     const quitTook = Date.now() - quitAt;
     expect(quitTook, `종료 ${quitTook}ms`).toBeLessThan(15_000);
-    const { info } = await nextRecording();
+    const { info } = await nextRecording(async () => true);
     expect(handlers(info)).toEqual(['soun', 'vide']);
     const wall = (quitAt - started) / 1000;
     expect(Math.abs(trackSeconds(info) - wall), `길이 ${trackSeconds(info).toFixed(2)} / ${wall.toFixed(2)}`).toBeLessThanOrEqual(DURATION_SLACK_S);
@@ -241,7 +248,7 @@ if (process.platform === 'darwin') {
     await ui('window.close()').catch(() => undefined); // 창이 닫히며 연결이 끊길 수 있다
     await app.exited;
     expect(Date.now() - closedAt, '종료가 막히지 않는다').toBeLessThan(15_000);
-    const { info } = await nextRecording();
+    const { info } = await nextRecording(async () => true);
     expect(handlers(info)).toEqual(['soun', 'vide']);
     const wall = (closedAt - started) / 1000;
     expect(Math.abs(trackSeconds(info) - wall), `길이 ${trackSeconds(info).toFixed(2)} / ${wall.toFixed(2)}`).toBeLessThanOrEqual(DURATION_SLACK_S);
@@ -268,8 +275,9 @@ if (process.platform === 'darwin') {
     expect(await mp4Supported(url)).toBe(true);
     chmodSync(downloads, 0o555);
     await menu('record');
-    await waitFor(async () => /^녹화를 저장하지 못했습니다: (EACCES|EPERM)$/.test(await toast()), '실패 이유 알림');
+    await waitFor(async () => PERMISSION_FAIL.test(await toast()), '실패 이유 알림(한국어)');
     expect((await indicator()).shown, '녹화 표시 없음').toBe(false);
+    expect(readdirSync(downloads), '파일을 만들지 못했다').toEqual([]);
     expect(await menuLabel('record'), '다시 시작할 수 있다').toBe('녹화 시작');
     chmodSync(downloads, 0o755);
     await startRecording();
@@ -278,17 +286,22 @@ if (process.platform === 'darwin') {
     expect(handlers((await nextRecording()).info)).toEqual(['soun', 'vide']);
   });
 
-  test('R5: 녹화 중에 폴더에 쓸 수 없게 되면 중지할 때 이유를 알리고 녹화 표시가 사라진다', async () => {
+  test('R5: 녹화 중에 폴더가 쓸 수 없게 바뀌어도 이미 연 녹화 파일에 끝까지 남고, 앱이 멈추지 않는다(ADR-0012 2)', async () => {
     const url = await go('/rec?tone=1');
     expect(await mp4Supported(url)).toBe(true);
-    await startRecording();
+    const started = await startRecording();
+    const opened = await waitFor(async () => recordings()[0], '전제: 시작할 때 보이는 이름으로 파일이 생긴다');
     await new Promise((ok) => setTimeout(ok, 1500));
     chmodSync(downloads, 0o555);
+    await new Promise((ok) => setTimeout(ok, 1500));
     await menu('record');
-    await waitFor(async () => /^녹화를 저장하지 못했습니다: (EACCES|EPERM)$/.test(await toast()), '실패 이유 알림');
+    const stopped = Date.now();
+    const { name, info } = await nextRecording();
+    expect(name, '시작할 때 연 그 파일').toBe(opened);
+    expect(handlers(info)).toEqual(['soun', 'vide']);
+    expect(Math.abs(trackSeconds(info) - (stopped - started) / 1000)).toBeLessThanOrEqual(DURATION_SLACK_S);
+    await waitFor(async () => (await toast()) === `녹화를 저장했습니다: ${name}`, '저장 알림');
     expect((await indicator()).shown).toBe(false);
-    expect(recordings(), '최종 파일은 없다').toEqual([]);
-    expect(await menuLabel('record')).toBe('녹화 시작');
   });
 
   test('R6: 녹화 중 다른 탭에서 메뉴를 열면 "녹화 중지"이고 새 녹화가 시작되지 않는다', async () => {
@@ -319,7 +332,7 @@ if (process.platform === 'darwin') {
     await waitFor(async () => (await menuLabel('record')) === '녹화 시작', '녹화가 끝남(멈추지 못하면 계속 녹화 중지)');
     await waitFor(async () => /^녹화(를 저장했습니다: |한 내용이 없어)/.test(await toast()), '끝난 알림');
     expect((await indicator()).shown).toBe(false);
-    expect(parts(), '임시 파일 없음').toEqual([]);
+    expect(hidden(), '숨은 파일 없음').toEqual([]);
     // 조각이 왔으면 열 수 있는 MP4, 안 왔으면 파일 없음(빈 MP4를 남기지 않는다)
     for (const f of recordings()) { expect(handlers(readMp4(readFileSync(join(downloads, f)))), f).toEqual(['soun', 'vide']); seen.add(f); }
     await startRecording();

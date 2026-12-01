@@ -1,28 +1,28 @@
-import { constants } from 'node:fs';
-import { copyFile, link, mkdir, open, unlink, type FileHandle } from 'node:fs/promises';
+import { mkdir, open, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { stampedName } from './capture';
 
 /**
- * 사람 녹화(작업 20261201-recording, docs/spec-recording.md, ADR-0012): 파일 이름, 임시 파일에 이어 쓰기와 최종 이름으로 옮기기,
- * 알림 글, 녹화 상태. Electron 쪽(녹화기 view)은 recorder.ts가 맡고 여기서는 RecorderEvents로만 만난다
+ * 사람 녹화(작업 20261201-recording, docs/spec-recording.md, ADR-0012): 파일 이름, 최종 이름 파일에 바로 이어 쓰기,
+ * 알림 글, 녹화 상태, 종료 판단. Electron 쪽(녹화기 view)은 recorder.ts가 맡고 여기서는 RecorderEvents로만 만난다
  */
 
 /** "Agent Browser 녹화 YYYY-MM-DD HH.MM.SS.mp4"(지역 시각, 녹화를 시작한 때). 둘째부터 " (n)" */
 export function recordingFileName(at: Date, n = 1): string {
   return stampedName('Agent Browser 녹화', at, n, 'mp4');
 }
-const partName = (at: Date, n: number) => `.${recordingFileName(at, n)}.part`;
 
-/** 앱 종료 때 녹화 마무리(마지막 조각·저장)를 기다리는 상한(ms). 넘으면 그대로 끝낸다(R3: 종료가 막히지 않게) */
+/** 앱 종료 때 녹화 마무리(마지막 조각)를 기다리는 상한(ms). 넘으면 그대로 끝낸다(R3: 종료가 막히지 않게). 쓴 데까지는 파일에 있다 */
 export const RECORDING_QUIT_WAIT_MS = 10_000;
 /** 녹화기가 시작을 알리기까지 기다리는 상한(ms). 넘으면 화면 받기가 걸린 것으로 보고 끝낸다(앱이 "녹화 중"으로 굳지 않게) */
 export const RECORDER_START_TIMEOUT_MS = 15_000;
+/** 중지 뒤 녹화기가 끝을 알리기까지 기다리는 상한(ms). 넘으면 녹화기를 닫고 쓴 데까지로 끝낸다 */
+export const RECORDER_STOP_TIMEOUT_MS = 10_000;
 
 /**
- * 앱 종료 때 할 일(R3, ADR-0012 4). 녹화 중이면 막고 저장을 기다린 뒤 끝낸다(waitThenQuit). 기다리는 동안 다시 온 종료
+ * 앱 종료 때 할 일(R3, ADR-0012 4). 녹화 중이면 막고 끝을 기다린 뒤 끝낸다(waitThenQuit). 기다리는 동안 다시 온 종료
  * (창을 닫으면 두 번 온다, 다시 누른 ⌘Q)도 막는다(hold). 다만 macOS 시스템 종료·로그아웃 중이면 막지 않는다:
- * 막으면 macOS가 "앱이 종료를 취소했다"며 시스템 종료를 멈춘다. 그때 녹화는 쓴 데까지 임시 파일로 남는다
+ * 막으면 macOS가 "앱이 종료를 취소했다"며 시스템 종료를 멈춘다. 그때도 쓴 데까지는 보이는 파일로 남는다
  */
 export function quitAction(s: { recording: boolean; state: 'none' | 'waiting' | 'ready'; systemEnding: boolean }): 'allow' | 'hold' | 'waitThenQuit' {
   if (s.systemEnding || s.state === 'ready') return 'allow';
@@ -31,32 +31,31 @@ export function quitAction(s: { recording: boolean; state: 'none' | 'waiting' | 
 }
 /** 같은 초에 이름을 바꿔 가며 시도할 최대 수(capture.ts와 같은 뜻) */
 const MAX_SAME_NAME_TRIES = 100;
-/** 하드 링크를 못 하는 파일 시스템(FAT·SMB 등)이면 덮어쓰지 않는 복사로 옮긴다 */
-const NO_LINK = new Set(['EXDEV', 'EPERM', 'ENOTSUP', 'ENOSYS', 'EMLINK']);
 
 export interface RecordingFile {
+  /** 열어 둔 최종 경로(다운로드 폴더의 보이는 이름) */
+  path: string;
   /** 조각을 이어 쓴다. 부른 차례대로 쓴다(기다리지 않고 잇달아 불러도 순서가 바뀌지 않는다) */
   append(data: Buffer): Promise<void>;
-  /** 다 쓴 뒤 닫고, 최종 이름(덮어쓰지 않음)으로 옮기고 임시 파일을 지운다. 최종 경로를 돌려준다 */
-  finish(): Promise<string>;
-  /** 닫고 임시 파일을 지운다(최종 파일을 만들지 않는다) */
-  abort(): Promise<void>;
+  /** 다 쓴 뒤 닫는다. 파일은 그대로 남는다 */
+  close(): Promise<void>;
+  /** 닫고 파일을 지운다(받은 것이 없는 빈 녹화) */
+  remove(): Promise<void>;
 }
 
-/** 최종 이름으로 옮기는 파일 연산(시험이 링크 불가·복사 중 실패를 흉내 낼 때 바꾼다) */
-export interface PlaceOps {
-  link(from: string, to: string): Promise<void>;
-  copyFile(from: string, to: string, mode: number): Promise<void>;
-}
-/** 다운로드 폴더에 숨은 임시 파일을 만든다(폴더가 없으면 만든다). 쓸 수 없으면 여기서 오류(녹화를 시작하지 않는다, R5) */
-export async function openRecordingFile(dir: string, at: Date, ops: PlaceOps = { link, copyFile }): Promise<RecordingFile> {
+/**
+ * 다운로드 폴더에 최종 이름 파일을 처음부터 만든다(ADR-0012 2: 숨은 임시 파일·끝의 옮기기 없음). 폴더가 없으면 만들고,
+ * 같은 이름이 있으면 덮어쓰지 않고(`wx`) 다음 번호. 쓸 수 없으면 여기서 오류(녹화를 시작하지 않는다, R5).
+ * 조각 MP4라 어느 길로 끝나든 쓴 데까지 재생된다
+ */
+export async function openRecordingFile(dir: string, at: Date): Promise<RecordingFile> {
   await mkdir(dir, { recursive: true });
   let handle: FileHandle | undefined;
-  let part = '';
+  let path = '';
   for (let n = 1; !handle; n++) {
-    part = join(dir, partName(at, n));
+    path = join(dir, recordingFileName(at, n));
     try {
-      handle = await open(part, 'wx');
+      handle = await open(path, 'wx');
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || n >= MAX_SAME_NAME_TRIES) throw e;
     }
@@ -64,59 +63,50 @@ export async function openRecordingFile(dir: string, at: Date, ops: PlaceOps = {
   const fh = handle;
   let chain: Promise<unknown> = Promise.resolve();
   let closed = false;
-  const close = async () => { if (!closed) { closed = true; await fh.close(); } };
-  /** 덮어쓰지 않고 최종 이름을 만든다: 링크(또는 복사)가 EEXIST면 다음 번호 */
-  const place = async (): Promise<string> => {
-    for (let n = 1; ; n++) {
-      const path = join(dir, recordingFileName(at, n));
-      try {
-        await ops.link(part, path);
-        return path;
-      } catch (e) {
-        const code = (e as NodeJS.ErrnoException).code ?? '';
-        if (code === 'EEXIST' && n < MAX_SAME_NAME_TRIES) continue;
-        if (!NO_LINK.has(code)) throw e;
-      }
-      try {
-        await ops.copyFile(part, path, constants.COPYFILE_EXCL);
-        return path;
-      } catch (e) {
-        const code = (e as NodeJS.ErrnoException).code;
-        // 복사가 중간에 실패하면(ENOSPC 등) 잘린 파일이 최종 이름으로 남지 않게 지운다. EEXIST면 그 파일은 남의 것이라 건드리지 않는다
-        if (code !== 'EEXIST') await unlink(path).catch(() => undefined);
-        if (code !== 'EEXIST' || n >= MAX_SAME_NAME_TRIES) throw e;
-      }
-    }
+  const close = async () => {
+    await chain;
+    if (!closed) { closed = true; await fh.close(); }
   };
   return {
+    path,
     append(data) {
       // appendFile은 짧게 써진 만큼을 이어서 다 쓴다(write 한 번은 일부만 쓸 수 있다)
       const written = chain.then(() => fh.appendFile(data));
       chain = written.catch(() => undefined);
       return written;
     },
-    async finish() {
-      await chain;
-      await close();
-      const path = await place();
-      await unlink(part).catch(() => undefined); // 최종 파일은 이미 있다. 임시 파일이 남아도 녹화는 잃지 않는다
-      return path;
-    },
-    async abort() {
-      await chain;
+    close,
+    async remove() {
       await close().catch(() => undefined);
-      await unlink(part).catch(() => undefined);
+      await unlink(path).catch(() => undefined);
     },
   };
 }
 
-export type RecordingResult = { path: string } | { error: Error } | { unsupported: true } | { empty: true };
+/** 녹화 결과. error에 path가 있으면 쓴 데까지는 그 파일에 남았다 */
+export type RecordingResult = { path: string } | { error: Error; path?: string } | { unsupported: true } | { empty: true };
+
+/** 실패 이유를 사람이 읽을 한국어로(ADR-0012 10). 오류 코드는 쉬운 말과 할 일로, 녹화기의 영어 메시지는 보이지 않는다 */
+export function failureReason(e: Error): string {
+  const code = (e as NodeJS.ErrnoException).code;
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return '다운로드 폴더에 쓸 권한이 없습니다. 폴더 권한을 확인한 뒤 다시 녹화하세요';
+  if (code === 'ENOSPC' || code === 'EDQUOT') return '디스크 공간이 부족합니다. 공간을 비운 뒤 다시 녹화하세요';
+  if (code === 'ENOENT' || code === 'ENOTDIR') return '다운로드 폴더를 찾을 수 없습니다. 폴더를 확인한 뒤 다시 녹화하세요';
+  if (code) return `파일을 쓰지 못했습니다(${code}). 다시 녹화해 보세요`;
+  // 이 앱이 만든 이유(한국어)는 그대로, 그 밖(Chromium의 영어 메시지 등)은 한 가지 글로
+  return /[가-힣]/.test(e.message) ? e.message : '녹화기에 문제가 생겼습니다. 다시 녹화해 보세요';
+}
+
 /** 녹화 결과 알림 글(R1·R5·R7) */
 export function recordingNotice(r: RecordingResult): string {
-  if ('path' in r) return `녹화를 저장했습니다: ${basename(r.path)}`;
   if ('unsupported' in r) return '이 기기에서는 MP4로 녹화할 수 없습니다';
   if ('empty' in r) return '녹화한 내용이 없어 저장하지 않았습니다';
-  return `녹화를 저장하지 못했습니다: ${(r.error as NodeJS.ErrnoException).code ?? r.error.message}`;
+  if ('error' in r) {
+    return r.path === undefined
+      ? `녹화하지 못했습니다: ${failureReason(r.error)}`
+      : `녹화가 중간에 멈췄습니다: ${failureReason(r.error)}. 거기까지는 저장했습니다: ${basename(r.path)}`;
+  }
+  return `녹화를 저장했습니다: ${basename(r.path)}`;
 }
 
 /** 녹화기(recorder.ts)가 알리는 것. 조각은 받은 차례대로 온다 */
@@ -131,7 +121,7 @@ export interface RecorderEvents {
 }
 export interface RecorderHandle {
   stop(): void;
-  /** 녹화기를 알림 없이 닫는다(시작이 걸렸을 때) */
+  /** 녹화기를 알림 없이 닫는다(시작·중지가 상한 안에 끝나지 않을 때) */
   cancel(): void;
 }
 /** 녹화 중 표시: 녹화하는 탭(사람 탭 id)과 시작 시각(경과 시간) */
@@ -149,7 +139,9 @@ export interface RecordingDeps {
   notify(text: string): void;
   /** 녹화기 시작 상한(기본 RECORDER_START_TIMEOUT_MS) */
   startTimeoutMs?: number;
-  /** 임시 파일 열기(기본 openRecordingFile. 시험이 쓰기 오류를 흉내 낼 때 바꾼다) */
+  /** 중지 뒤 끝 상한(기본 RECORDER_STOP_TIMEOUT_MS) */
+  stopTimeoutMs?: number;
+  /** 녹화 파일 열기(기본 openRecordingFile. 시험이 쓰기 오류를 흉내 낼 때 바꾼다) */
   open?(dir: string, at: Date): Promise<RecordingFile>;
 }
 
@@ -162,10 +154,11 @@ interface Run {
   /** 마지막으로 부른 쓰기(오류는 writeError로 옮겨 삼킨다) */
   writes: Promise<void>;
   writeError?: Error;
-  /** 녹화기 시작 상한 타이머(시작하거나 끝나면 지운다) */
+  /** 녹화기 시작·중지 상한 타이머(끝나면 지운다) */
   startTimer?: NodeJS.Timeout;
-  /** 받은 조각 크기의 합. 0이면(시작하자마자 멈춤) 빈 파일을 남기지 않는다 */
-  bytes: number;
+  stopTimer?: NodeJS.Timeout;
+  /** 파일에 다 써진 조각 크기의 합. 0이면(시작하자마자 멈춤, 첫 쓰기부터 실패) 빈 파일을 남기지 않는다 */
+  written: number;
   /** 끝내는 중이거나 끝났다(알림은 녹화마다 한 번) */
   ending: boolean;
 }
@@ -185,7 +178,7 @@ export class RecordingController {
   /** 그 탭을 녹화한다. 이미 녹화 중이면 아무것도 하지 않는다(R6) */
   async start(target: number): Promise<void> {
     if (this.current) return;
-    const run: Run = { target, stopRequested: false, stopSent: false, writes: Promise.resolve(), bytes: 0, ending: false };
+    const run: Run = { target, stopRequested: false, stopSent: false, writes: Promise.resolve(), written: 0, ending: false };
     this.current = run;
     const at = this.deps.now();
     try {
@@ -200,8 +193,7 @@ export class RecordingController {
       started: mine(() => { clearTimeout(run.startTimer); this.deps.show({ target, startedAt: at.getTime() }); }),
       chunk: (data) => {
         if (this.current !== run || run.ending || run.writeError) return;
-        run.bytes += data.length;
-        run.writes = file.append(data).catch((e: Error) => {
+        run.writes = file.append(data).then(() => { run.written += data.length; }, (e: Error) => {
           if (run.writeError) return;
           run.writeError = e; // 더 써도 이어지지 않는다(조각이 빠진 MP4). 멈추고 끝나면 알린다
           this.sendStop(run);
@@ -232,6 +224,14 @@ export class RecordingController {
     if (!run) return;
     run.stopRequested = true;
     this.sendStop(run);
+    // 녹화기가 끝을 알리지 않으면(멈춤) 상한 뒤 닫고 쓴 데까지로 끝낸다(앱이 "녹화 중"으로 굳지 않게, 검증 3회차 지적)
+    if (!run.stopTimer) {
+      run.stopTimer = setTimeout(() => {
+        if (this.current !== run || run.ending) return;
+        run.handle?.cancel();
+        void this.fail(run, { error: new Error('녹화기가 멈추지 않았습니다') });
+      }, this.deps.stopTimeoutMs ?? RECORDER_STOP_TIMEOUT_MS);
+    }
   }
 
   /** 녹화가 없을 때까지 기다린다 */
@@ -259,31 +259,39 @@ export class RecordingController {
     run.handle.stop();
   }
 
+  /** 녹화기가 끝을 알렸다(마지막 조각까지 받음) */
   private async finish(run: Run): Promise<void> {
-    run.ending = true;
-    await run.writes;
-    const file = run.file as RecordingFile;
-    if (run.writeError || run.bytes === 0) {
-      await file.abort();
-      return this.end(run, run.writeError ? { error: run.writeError } : { empty: true });
-    }
-    try {
-      this.end(run, { path: await file.finish() });
-    } catch (e) {
-      this.end(run, { error: e as Error });
-    }
+    await this.settle(run, run.writeError ? { error: run.writeError } : undefined);
   }
 
+  /** 녹화기가 실패했거나 상한을 넘었다 */
   private async fail(run: Run, reason: { unsupported: true } | { error: Error }): Promise<void> {
+    await this.settle(run, run.writeError && 'error' in reason ? { error: run.writeError } : reason);
+  }
+
+  /**
+   * 파일을 닫고 결과를 정한다. 다 써진 것이 없으면 빈 파일을 지운다. 있으면 실패여도 그 파일은 남기고(쓴 데까지 재생된다,
+   * ADR-0012 2) 알림에 파일 이름을 넣는다
+   */
+  private async settle(run: Run, problem: { unsupported: true } | { error: Error } | undefined): Promise<void> {
     run.ending = true;
     await run.writes;
-    await run.file?.abort();
-    this.end(run, reason);
+    const file = run.file;
+    if (!file) return this.end(run, problem ?? { empty: true });
+    if (run.written === 0) {
+      await file.remove();
+      return this.end(run, problem ?? { empty: true });
+    }
+    let closeError: Error | undefined;
+    await file.close().catch((e: Error) => { closeError = e; });
+    const error = problem && 'error' in problem ? problem.error : closeError;
+    this.end(run, error ? { error, path: file.path } : { path: file.path });
   }
 
   private end(run: Run, result: RecordingResult): void {
     run.ending = true;
     clearTimeout(run.startTimer);
+    clearTimeout(run.stopTimer);
     if (this.current === run) this.current = undefined;
     this.deps.show(null);
     this.deps.notify(recordingNotice(result));
