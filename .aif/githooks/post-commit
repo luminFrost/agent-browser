@@ -1,0 +1,6 @@
+#!/bin/sh
+# ai-framework (플러그인 모드). 실패해도 커밋을 막지 않는다
+command -v node >/dev/null 2>&1 || exit 0
+R=$(cat "$(git rev-parse --show-toplevel)/.aif/.plugin-root" 2>/dev/null) || exit 0
+[ -f "$R/core/bin/aif.mjs" ] || exit 0
+node "$R/core/bin/aif.mjs" git post-commit "$@" || true

@@ -22,6 +22,7 @@
 | I-010 | 프레임워크 | 설정 문제 | 기록 스크립트: 검증 강도와 완료 기준 개수도 그 작업의 목표 문서(plan 게이트 근거, 예: docs/spec-cleanup-five.md)에서 읽는다. 지금은 docs/spec.md에서 읽어 '보통'인 작업이 '엄격', 기준 6개가 13개로 나온다. 사람 메시지 수가 0으로 나오는 것(/aif-plan 입력을 세지 않음)도 확인한다 | 20261115-cleanup-five | 2026-11-15 |
 | I-011 | 프레임워크 | 설정 문제 | D-TEST-FIRST 검사: 훅이 막은(실행되지 않은) Edit·Write는 편집 순서에 넣지 않고, 커밋 제목이 refactor:인 동작 그대로의 구조 변경에서 새 모듈과 그 테스트를 같은 커밋에 둔 경우는 위반이 아니라 '참고'로 표시한다 | 20261115-start-fixes | 2026-11-15 |
 | I-017 | 프레임워크 | 설정 문제 | aif task gate --evidence에 파일 경로가 아닌 글이 오면 경고한다. FAIL 게이트도 검증 보고 파일을 먼저 쓰고 그 경로를 넘기게 단계 스킬에 적는다(판정자가 증거 파일을 열 수 없었다) | 20261115-company-setup | 2026-11-15 |
+| I-021 | 프레임워크 | 진행 방식 | 작업 브랜치마다 aif close가 docs/aif 생성 파일(ledger.csv·stats·dashboard·MANUAL)을 다시 써서, 병합 전 브랜치가 둘 이상이면 이 파일들이 서로 어긋나고 충돌한다. 생성 파일을 브랜치 밖(또는 main에서만)에서 만들거나 병합 때 다시 만드는 방식을 정한다 | 20261201-capture | 2026-12-01 |
 
 ## 반영
 | ID | 범위 | 원인 | 내용 | 작업 | 날짜 |
@@ -33,6 +34,8 @@
 | I-014 | 프로젝트 | 구현 | 규칙 추가(.claude/rules/aif/dev.md): 확인 명령 출력을 파이프(\| tail)로 자른 채 커밋을 잇지 않는다. 종료 코드를 따로 보고 0일 때만 커밋한다 | 20261115-claude-attach | 2026-11-15 |
 | I-015 | 프로젝트 | 구현 | 규칙 추가(.claude/rules/aif/dev.md): 단위 테스트로 부품을 확인한 뒤 런처·앱 연결 코드(src/launcher/app.ts 등)를 바꿀 때도, 그 연결을 보는 E2E를 먼저 쓰고 실패를 본 뒤 고친다 | 20261115-claude-attach | 2026-11-15 |
 | I-016 | 프로젝트 | 구현 | 규칙 추가(.claude/rules/aif/dev.md): 문서·스크립트에 외부 서비스로 주고받는 명령(gh release 등)을 쓸 때는 그 서비스의 이름 규칙과 플래그를 --help와 실제 산출물 이름으로 확인하고, 문서의 파일 이름이 실제 산출물과 맞는지 시험으로 묶는다 | 20261115-company-setup | 2026-11-15 |
+| I-019 | 프로젝트 | 기획 누락 | 기획 질문: 확인 방법에 적은 시험 장치가 실제로 그 입력 길을 다루는가?(예: simulateHumanInput은 세션 탭 키 입력이라 앱 메뉴 단축키에 닿지 않음) — .aif/plan-questions.md | 20261201-capture | 2026-12-01 |
+| I-020 | 프로젝트 | 구현 | Electron API는 설치된 버전의 node_modules/electron/electron.d.ts로 먼저 확인한다(Electron 45에서 clipboard.readImage/writeImage가 없어져 빌드가 깨짐) — .claude/rules/aif/dev.md 한 줄 | 20261201-capture | 2026-12-01 |
 
 ## 기각
 - 없음

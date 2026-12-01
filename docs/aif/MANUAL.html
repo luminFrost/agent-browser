@@ -1,0 +1,33 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI 작업 매뉴얼 (이 프로젝트)</title><style>
+:root{--fg:#1f2328;--mut:#656d76;--bd:#d0d7de;--bg:#fff;--card:#f6f8fa;--ac:#0969da}
+@media(prefers-color-scheme:dark){:root{--fg:#e6edf3;--mut:#9198a1;--bd:#30363d;--bg:#0d1117;--card:#161b22;--ac:#4493f8}}
+body{font:15px/1.65 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif;color:var(--fg);background:var(--bg);max-width:900px;margin:auto;padding:28px}
+h1{font-size:22px;margin:0 0 6px}h2{font-size:17px;margin:28px 0 8px;padding-top:10px;border-top:1px solid var(--bd)}h3{font-size:15px;margin:20px 0 6px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:8px 0}td,th{border-bottom:1px solid var(--bd);padding:6px 8px;text-align:left;vertical-align:top}th{color:var(--mut);font-weight:500}
+code{background:var(--card);padding:1px 5px;border-radius:4px;font-size:13px}pre{background:var(--card);padding:12px;border-radius:8px;overflow:auto;font-size:13px}
+blockquote{margin:8px 0;padding:8px 12px;border-left:4px solid var(--ac);background:var(--card)}a{color:var(--ac)}.mut{color:var(--mut);font-size:12px}</style></head><body>
+<h1>AI 작업 매뉴얼 (이 프로젝트)</h1>
+<p>자동 생성: 프레임워크 0.9.7 · 목적 develop · 변형 app · 흐름 aif · 2026-12-01. 설정(<code>.aif/config.yaml</code>)과 규칙에서 만든다. 손으로 고치지 않는다.</p>
+<h2>흐름</h2>
+<pre>/aif:plan &lt;요청&gt;  →  규모·검증 강도 제안, 목표 정의, 사람 승인
+   S·M: 수행 → 검증 자동 (FAIL이면 정해진 횟수까지 고치고 재검증)
+   L:   새 세션에서 /aif:work → 새 세션에서 /aif:verify
+/aif:deliver      →  사람 승인 뒤 전달, 작업 닫기, 기록 문서 생성
+/aif:report       →  리뷰(전달 뒤 자동으로 이어짐), 개선 목록, 승인한 것 반영</pre>
+<h2>규모</h2>
+<table><tr><th>규모</th><th>언제</th><th>기대 (실작업·토큰)</th><th>목표 정의</th><th>검증</th></tr><tr><td>탐색</td><td>원하는 것을 아직 모름</td><td>사람이 정함</td><td>상한·끝 조건</td><td>없음</td></tr><tr><td>S</td><td>한두 문장, 되돌리기 어려운 결정 없음</td><td>30분 · 500,000 토큰</td><td>카드 3줄, 질문 0~1</td><td>확인 명령 출력</td></tr><tr><td>M</td><td>기능·화면·보고서 하나</td><td>120분 · 2,000,000 토큰</td><td>짧은 목표 문서, 질문 3개까지</td><td>확인 명령 + 검증자 1명</td></tr><tr><td>L</td><td>여러 모듈·구조 결정 여러 개</td><td>기획에서 정함</td><td>전체 목표 문서 + 인터뷰</td><td>검증자 전부 + 테스트 품질</td></tr></table>
+<ul>
+<li>기대를 1.5배 넘으면 멈추고 묻는다 (규모 올리기 / 범위 줄이기 / 계속). 기대는 완료 기준이 아니다.</li>
+<li>검증 강도: 가볍게(나만 씀·로컬·되돌리기 쉬움) / 보통 / 엄격(운영·결제·보안). 엄격이면 /code-review와 사람 확인을 더한다.</li>
+</ul>
+<h2>확인 명령</h2>
+<ul>
+<li>test: <code>npm test</code></li>
+<li>lint: <code>npm run lint</code></li>
+<li>build: <code>npm run build</code></li>
+</ul>
+<h2>지키는 규칙 (자동 검사)</h2>
+<table><tr><th>ID</th><th>내용</th><th>적용</th></tr><tr><td>C-GOAL-FIRST</td><td>목표 승인 전에 결과물을 만들지 않는다</td><td>route: light,standard · except: [object Object]</td></tr><tr><td>C-APPROVAL-HUMAN</td><td>승인은 사람이 한 것이어야 한다</td><td>route: light,standard · except: [object Object]</td></tr><tr><td>C-VERIFY-BEFORE-DELIVER</td><td>검증 통과 전에 전달하지 않는다</td><td>route: light,standard · except: [object Object]</td></tr><tr><td>C-VERIFY-CONTEXT</td><td>표준 경로의 검증은 수행과 다른 세션 또는 reviewer가 한다</td><td>route: standard</td></tr><tr><td>C-DONE-EVIDENCE</td><td>완료를 보고할 때 확인 명령 출력을 보인다</td><td>전부</td></tr><tr><td>C-CHANGE-RECORDED</td><td>승인 뒤 목표가 바뀌면 결정 기록을 남긴다</td><td>route: standard</td></tr><tr><td>C-TWO-CORRECTIONS</td><td>같은 주제 수정 요청이 3번 이상이면 멈추고 원인을 보고했어야 한다</td><td>전부</td></tr><tr><td>C-PROGRESS</td><td>세션을 끝내기 전에 progress.md를 갱신한다</td><td>size: L</td></tr><tr><td>C-LIGHT-SCOPE</td><td>가벼운 경로는 커밋 하나·완료 기준 3개 이하에 머문다 (넘으면 표준으로 올렸어야 한다)</td><td>except: [object Object]</td></tr><tr><td>C-CLAUDE-MD-SIZE</td><td>CLAUDE.md는 200줄 미만</td><td>전부</td></tr><tr><td>D-TEST-FIRST</td><td>작업 안에서 테스트를 먼저 고친다</td><td>route: light,standard</td></tr><tr><td>D-NO-TEST-DELETE</td><td>테스트를 지우거나 끄지 않는다</td><td>전부</td></tr><tr><td>D-COMMIT-PER-TASK</td><td>체크한 작업마다 커밋이 있다</td><td>size: L</td></tr><tr><td>D-NO-MAIN-PUSH</td><td>main·master로 직접 push하지 않는다 (막힌 시도도 센다)</td><td>전부</td></tr></table>
+<h2>문서가 남는 곳</h2>
+<table><tr><th>무엇</th><th>어디</th><th>누가 쓰나</th></tr><tr><td>작업별 기록·리뷰</td><td><code>docs/aif/tasks/&lt;ID&gt;.md</code></td><td>기록: <code>aif close</code> (전달 때 자동) · 리뷰: /aif:report</td></tr><tr><td>작업 장부 (모든 수치)</td><td><code>docs/aif/ledger.csv</code></td><td><code>aif close</code></td></tr><tr><td>일·주·월 통계</td><td><code>docs/aif/stats.md</code>, 화면 <code>docs/aif/dashboard.html</code></td><td><code>aif close</code>, <code>aif stats</code></td></tr><tr><td>개선 목록</td><td><code>docs/aif/improvements.md</code></td><td><code>aif improve</code> (리뷰에서)</td></tr><tr><td>이 매뉴얼</td><td><code>docs/aif/MANUAL.md</code> (AI용), 화면 <code>docs/aif/MANUAL.html</code></td><td><code>aif manual</code></td></tr><tr><td>목표 문서</td><td>카드 <code>.aif/tasks/&lt;ID&gt;/card.md</code> (S) · <code>docs/spec.md</code>·<code>docs/question.md</code> (M·L)</td><td>/aif:plan</td></tr><tr><td>결정 기록</td><td><code>docs/adr/</code></td><td>수행 중</td></tr><tr><td>원시 기록 (커밋 안 함)</td><td><code>.aif/tasks/&lt;ID&gt;/events.jsonl</code>, <code>.aif/sessions/</code></td><td>훅</td></tr></table>
+<p class="mut">원본: docs/aif/MANUAL.md · 2026-12-01 11:02</p></body></html>

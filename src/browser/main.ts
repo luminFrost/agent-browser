@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, Menu, nativeTheme, Notification, session, webContents, type MenuItem, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, Menu, nativeImage, nativeTheme, Notification, session, webContents, type MenuItem, type MenuItemConstructorOptions } from 'electron';
 import { appMenuTemplate, bookmarkContextMenu, bookmarkMenuItems, themeMenuId, themePopupMenu } from './appMenu';
 import { readSettings, writeSettings, THEME_MODES, type ThemeMode } from './settings';
 import { cleanLabel } from '../shared/label';
@@ -11,6 +11,7 @@ import { installFormGate } from './gate/formGate';
 import { installDownloadGate } from './gate/downloadGate';
 import { startUpdater, type Updater } from './updater';
 import { join } from 'node:path';
+import { captureNotice, saveCapture } from './capture';
 import { readFile, writeFile } from 'node:fs/promises';
 import { countLinks, mergeImported, parseBookmarkHtml, toBookmarkHtml } from './bookmarkFile';
 import { iconResponseToDataUrl } from './favicon';
@@ -347,6 +348,13 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       return human ? { type: 'findState', ...human.findState() } : { type: 'error', message: '사람 창이 없다' };
     case 'clipboard':
       return { type: 'clipboard', text: await clipboard.readText() };
+    case 'clipboardImage': {
+      if (m.clear) clipboard.clear();
+      const item = (await clipboard.read()).find((i) => i.types.includes('image/png'));
+      const png = item ? Buffer.from(await (await item.getType('image/png')).arrayBuffer()) : undefined;
+      const size = png ? nativeImage.createFromBuffer(png).getSize() : { width: 0, height: 0 };
+      return { type: 'clipboardImage', width: size.width, height: size.height };
+    }
     case 'contextMenu': {
       // 시험용: 지금 보이는 탭을 사람이 오른쪽 클릭한 것처럼 OS 입력 경로(sendInputEvent)로 보내고, 뜬 메뉴를 돌려준다
       const id = human?.shown().contentsId;
@@ -460,11 +468,12 @@ app.whenReady().then(() => {
   shared.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   shared.setPermissionCheckHandler(() => false);
   installFormGate(shared, sessionOfContents, approvals);
+  const downloadsDir = process.argv.find((a) => a.startsWith(DOWNLOADS_FLAG))?.slice(DOWNLOADS_FLAG.length) ?? app.getPath('downloads');
   installDownloadGate(shared, {
     sessionOf: sessionOfContents,
     isHuman: (contentsId) => human?.tabs.webContentsIds.includes(contentsId) ?? false,
   }, approvals, {
-    downloadsDir: process.argv.find((a) => a.startsWith(DOWNLOADS_FLAG))?.slice(DOWNLOADS_FLAG.length) ?? app.getPath('downloads'),
+    downloadsDir,
     quarantineDir: join(app.getPath('userData'), QUARANTINE_DIR_NAME),
   });
 
@@ -488,6 +497,13 @@ app.whenReady().then(() => {
     bookmarkNewFolder: (title) => setBookmarks(addFolder(bookmarks, title)),
     themeMenu,
     popupMenu: popupAt,
+    // 화면 캡처는 다운로드 폴더에 덮어쓰지 않고 저장한다(작업 20261201-capture C1·C4·C5)
+    saveCapture: (png, clipboardOk) => {
+      saveCapture(downloadsDir, png, new Date()).then(
+        (path) => human?.toast(captureNotice({ path }, clipboardOk)),
+        (error: NodeJS.ErrnoException) => human?.toast(captureNotice({ error }, clipboardOk)),
+      );
+    },
   }, {
     initial: readSettings(app.getPath('userData')).followAgents,
     save: (on) => writeSettings(app.getPath('userData'), { ...readSettings(app.getPath('userData')), followAgents: on }),

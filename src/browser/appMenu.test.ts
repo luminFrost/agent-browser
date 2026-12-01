@@ -174,3 +174,24 @@ describe('앱 메뉴 찾기·확대', () => {
     });
   }
 });
+
+// 작업 20261201-capture C3: 보기 > 화면 캡처(⇧⌘S). 다른 항목과 단축키가 겹치지 않는다
+describe('앱 메뉴 화면 캡처', () => {
+  for (const platform of ['darwin', 'linux'] as const) {
+    it(`${platform}: 보기 > 화면 캡처 ⇧⌘S는 capture 동작을 부르고, 그 단축키는 이 항목 하나뿐이다`, () => {
+      const ran: string[] = [];
+      const menu = appMenuTemplate(platform, 'Agent Browser', { current: 'system', pick: () => undefined }, { check: () => undefined },
+        { run: (a) => { ran.push(String(a)); } }, NO_BOOKMARKS);
+      type It = { id?: string; label?: string; accelerator?: string; click?: () => void; submenu?: unknown };
+      const items = menu.find((m) => m.label === '보기')?.submenu as It[];
+      const capture = items.find((i) => i.id === 'capture');
+      expect([capture?.label, capture?.accelerator]).toEqual(['화면 캡처', 'CmdOrCtrl+Shift+S']);
+      capture?.click?.();
+      expect(ran).toEqual(['capture']);
+      const all: It[] = [];
+      const walk = (list: It[]) => { for (const i of list) { all.push(i); if (Array.isArray(i.submenu)) walk(i.submenu as It[]); } };
+      walk(menu as It[]);
+      expect(all.filter((i) => i.accelerator === 'CmdOrCtrl+Shift+S').map((i) => i.id)).toEqual(['capture']);
+    });
+  }
+});

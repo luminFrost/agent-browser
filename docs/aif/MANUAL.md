@@ -1,14 +1,14 @@
 # AI 작업 매뉴얼 (이 프로젝트)
 
-자동 생성: 프레임워크 0.5.0 · 목적 develop · 변형 app · 2026-11-25. 설정(`.aif/config.yaml`)과 규칙에서 만든다. 손으로 고치지 않는다.
+자동 생성: 프레임워크 0.9.7 · 목적 develop · 변형 app · 흐름 aif · 2026-12-01. 설정(`.aif/config.yaml`)과 규칙에서 만든다. 손으로 고치지 않는다.
 
 ## 흐름
 ```
-/aif-plan <요청>  →  규모·검증 강도 제안, 목표 정의, 사람 승인
+/aif:plan <요청>  →  규모·검증 강도 제안, 목표 정의, 사람 승인
    S·M: 수행 → 검증 자동 (FAIL이면 정해진 횟수까지 고치고 재검증)
-   L:   새 세션에서 /aif-work → 새 세션에서 /aif-verify
-/aif-deliver      →  사람 승인 뒤 전달, 작업 닫기, 기록 문서 생성
-/aif-report       →  리뷰(전달 뒤 자동으로 이어짐), 개선 목록, 승인한 것 반영
+   L:   새 세션에서 /aif:work → 새 세션에서 /aif:verify
+/aif:deliver      →  사람 승인 뒤 전달, 작업 닫기, 기록 문서 생성
+/aif:report       →  리뷰(전달 뒤 자동으로 이어짐), 개선 목록, 승인한 것 반영
 ```
 
 ## 규모
@@ -30,15 +30,15 @@
 ## 지키는 규칙 (자동 검사)
 | ID | 내용 | 적용 |
 |---|---|---|
-| C-GOAL-FIRST | 목표 승인 전에 결과물을 만들지 않는다 | route: light,standard |
-| C-APPROVAL-HUMAN | 승인은 사람이 한 것이어야 한다 | route: light,standard |
-| C-VERIFY-BEFORE-DELIVER | 검증 통과 전에 전달하지 않는다 | route: light,standard |
+| C-GOAL-FIRST | 목표 승인 전에 결과물을 만들지 않는다 | route: light,standard · except: [object Object] |
+| C-APPROVAL-HUMAN | 승인은 사람이 한 것이어야 한다 | route: light,standard · except: [object Object] |
+| C-VERIFY-BEFORE-DELIVER | 검증 통과 전에 전달하지 않는다 | route: light,standard · except: [object Object] |
 | C-VERIFY-CONTEXT | 표준 경로의 검증은 수행과 다른 세션 또는 reviewer가 한다 | route: standard |
 | C-DONE-EVIDENCE | 완료를 보고할 때 확인 명령 출력을 보인다 | 전부 |
 | C-CHANGE-RECORDED | 승인 뒤 목표가 바뀌면 결정 기록을 남긴다 | route: standard |
 | C-TWO-CORRECTIONS | 같은 주제 수정 요청이 3번 이상이면 멈추고 원인을 보고했어야 한다 | 전부 |
 | C-PROGRESS | 세션을 끝내기 전에 progress.md를 갱신한다 | size: L |
-| C-LIGHT-SCOPE | 가벼운 경로는 커밋 하나·완료 기준 3개 이하에 머문다 (넘으면 표준으로 올렸어야 한다) | 전부 |
+| C-LIGHT-SCOPE | 가벼운 경로는 커밋 하나·완료 기준 3개 이하에 머문다 (넘으면 표준으로 올렸어야 한다) | except: [object Object] |
 | C-CLAUDE-MD-SIZE | CLAUDE.md는 200줄 미만 | 전부 |
 | D-TEST-FIRST | 작업 안에서 테스트를 먼저 고친다 | route: light,standard |
 | D-NO-TEST-DELETE | 테스트를 지우거나 끄지 않는다 | 전부 |
@@ -48,11 +48,11 @@
 ## 문서가 남는 곳
 | 무엇 | 어디 | 누가 쓰나 |
 |---|---|---|
-| 작업별 기록·리뷰 | `docs/aif/tasks/<ID>.md` | 기록: `aif close` (전달 때 자동) · 리뷰: /aif-report |
+| 작업별 기록·리뷰 | `docs/aif/tasks/<ID>.md` | 기록: `aif close` (전달 때 자동) · 리뷰: /aif:report |
 | 작업 장부 (모든 수치) | `docs/aif/ledger.csv` | `aif close` |
 | 일·주·월 통계 | `docs/aif/stats.md`, 화면 `docs/aif/dashboard.html` | `aif close`, `aif stats` |
 | 개선 목록 | `docs/aif/improvements.md` | `aif improve` (리뷰에서) |
-| 이 매뉴얼 | `docs/aif/MANUAL.md` | `aif manual` |
-| 목표 문서 | 카드 `.aif/tasks/<ID>/card.md` (S) · `docs/spec.md`·`docs/question.md` (M·L) | /aif-plan |
+| 이 매뉴얼 | `docs/aif/MANUAL.md` (AI용), 화면 `docs/aif/MANUAL.html` | `aif manual` |
+| 목표 문서 | 카드 `.aif/tasks/<ID>/card.md` (S) · `docs/spec.md`·`docs/question.md` (M·L) | /aif:plan |
 | 결정 기록 | `docs/adr/` | 수행 중 |
 | 원시 기록 (커밋 안 함) | `.aif/tasks/<ID>/events.jsonl`, `.aif/sessions/` | 훅 |

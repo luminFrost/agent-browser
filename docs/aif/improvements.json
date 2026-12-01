@@ -178,6 +178,36 @@
       "cause": "정보 부족",
       "text": "OS 기능(알림·Dock·권한)을 쓰는 작업은 계획 때 Electron breaking-changes에서 그 API의 서명·권한 조건을 확인하고 완료 기준에 대체 신호를 넣는다(Electron 42+ macOS 알림은 서명된 앱만)",
       "status": "proposed"
+    },
+    {
+      "id": "I-019",
+      "created": "2026-12-01T10:49:00.418+09:00",
+      "task": "20261201-capture",
+      "scope": "project",
+      "cause": "plan_gap",
+      "text": "기획 질문: 확인 방법에 적은 시험 장치가 실제로 그 입력 길을 다루는가?(예: simulateHumanInput은 세션 탭 키 입력이라 앱 메뉴 단축키에 닿지 않음) — .aif/plan-questions.md",
+      "status": "done",
+      "decided": "2026-12-01T11:02:24.472+09:00"
+    },
+    {
+      "id": "I-020",
+      "created": "2026-12-01T10:49:00.535+09:00",
+      "task": "20261201-capture",
+      "scope": "project",
+      "cause": "impl",
+      "text": "Electron API는 설치된 버전의 node_modules/electron/electron.d.ts로 먼저 확인한다(Electron 45에서 clipboard.readImage/writeImage가 없어져 빌드가 깨짐) — .claude/rules/aif/dev.md 한 줄",
+      "status": "done",
+      "decided": "2026-12-01T11:02:24.583+09:00"
+    },
+    {
+      "id": "I-021",
+      "created": "2026-12-01T10:49:00.656+09:00",
+      "task": "20261201-capture",
+      "scope": "framework",
+      "cause": "process",
+      "text": "작업 브랜치마다 aif close가 docs/aif 생성 파일(ledger.csv·stats·dashboard·MANUAL)을 다시 써서, 병합 전 브랜치가 둘 이상이면 이 파일들이 서로 어긋나고 충돌한다. 생성 파일을 브랜치 밖(또는 main에서만)에서 만들거나 병합 때 다시 만드는 방식을 정한다",
+      "status": "approved",
+      "decided": "2026-12-01T11:02:24.331+09:00"
     }
   ]
 }

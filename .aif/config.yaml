@@ -6,6 +6,7 @@ framework_version: 0.5.0
 # 스타터 선택 (생성할 때 정한다. 바꾸려면 starter.md·variant.md도 다시 복사해야 한다)
 purpose: develop          # develop | analyze
 variant: app              # develop: web | app | game | api / analyze: research | data
+flow: aif                 # develop: agent-skills(/spec·/build…, aif는 기록·리뷰) | aif(aif 단계 스킬). 사람 결정 2026-12-01: 지금처럼 aif 단계(수행 규칙 .aif/overrides 적용)
 
 # 주입 (DI)
 commands:                 # 확인 명령. 비우면 그 확인은 "확인 수단 없음"으로 보고된다

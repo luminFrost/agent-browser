@@ -1,4 +1,4 @@
-import { BrowserWindow, clipboard, ipcMain, nativeTheme, webContents, type MenuItemConstructorOptions, type WebContentsView } from 'electron';
+import { BrowserWindow, clipboard, ClipboardItem, ipcMain, nativeTheme, webContents, type MenuItemConstructorOptions, type WebContentsView } from 'electron';
 import { pathToFileURL } from 'node:url';
 import { isHumanUiUrl } from './humanUiGuard';
 import { join } from 'node:path';
@@ -81,7 +81,7 @@ export interface HumanWindow {
   toast(text: string): void;
   /** 패널 맨 위 업데이트 줄(카드 20261123-update-notice) */
   showUpdate(state: UpdateState): void;
-  /** 사람이 세션 탭을 오른쪽 클릭했다. 그 세션의 보이는 탭이면 "검사"만 띄운다(카드 20261127-page-devtools D4) */
+  /** 사람이 세션 탭을 오른쪽 클릭했다. 그 세션의 보이는 탭이면 "화면 캡처·검사"만 띄운다(카드 20261127-page-devtools D4, 작업 20261201-capture) */
   sessionRightClick(sessionId: string, contents: Electron.WebContents, x: number, y: number): void;
   /** 찾기 상태(시험 진단 findState, 카드 20261128-find-zoom) */
   findState(): { active: boolean; searched: ('human' | 'session' | 'other')[]; cleared: number };
@@ -110,6 +110,8 @@ export interface HumanWindowEvents {
   themeMenu(x: number, y: number): void;
   /** 창 안 좌표에 팝업 메뉴를 띄운다(오른쪽 클릭 메뉴) */
   popupMenu(items: MenuItemConstructorOptions[], x: number, y: number): void;
+  /** 화면 캡처 그림(PNG)을 저장한다. 결과(클립보드 복사 성공 여부 포함)는 toast로 알린다(작업 20261201-capture) */
+  saveCapture(png: Buffer, clipboardOk: boolean): void;
 }
 
 /** 따라 보기 설정을 읽고 남기는 곳(프로필의 settings.json) */
@@ -379,6 +381,20 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       if (c && !c.isDestroyed() && c.isDevToolsOpened()) c.closeDevTools();
     }
   };
+  /**
+   * 화면 캡처(작업 20261201-capture): 지금 보이는 탭(내 탭 또는 보는 세션의 탭)의 보이는 부분을 PNG로 찍어
+   * 클립보드에 넣고 저장을 맡긴다. 클립보드는 저장 실패와 상관없이 넣는다(C5)
+   */
+  const captureShown = async () => {
+    const contents = currentShownView()?.webContents;
+    if (!contents || contents.isDestroyed()) return;
+    const image = await contents.capturePage();
+    if (image.isEmpty()) { toast('캡처할 화면이 없습니다'); return; }
+    const png = image.toPNG();
+    const clipboardOk = await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })]).then(() => true, () => false);
+    events.saveCapture(png, clipboardOk);
+  };
+  const capture = () => { captureShown().catch(() => toast('캡처하지 못했습니다')); };
   /** 탭 안 좌표 → 창 안 좌표(보이는 탭 자리 기준) */
   const toWindow = (x: number, y: number) => {
     const b = currentShownView()?.getBounds() ?? { x: 0, y: CONTENT_AREA.topInset };
@@ -395,6 +411,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       forward: () => tabs.forward(),
       reload: () => tabs.reload(),
       inspect: () => inspectAt(contents, p.x, p.y),
+      capture,
     });
     const at = toWindow(p.x, p.y);
     events.popupMenu(items, at.x, at.y);
@@ -402,7 +419,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   const sessionRightClick = (sessionId: string, contents: Electron.WebContents, x: number, y: number) => {
     if (viewing !== sessionId || currentShownView()?.webContents !== contents) return;
     const at = toWindow(x, y);
-    events.popupMenu(viewingContextMenu(() => inspectAt(contents, x, y)), at.x, at.y);
+    events.popupMenu(viewingContextMenu(() => inspectAt(contents, x, y), capture), at.x, at.y);
   };
 
   let lastSessions: SessionView[] = [];
@@ -522,6 +539,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     if (a === 'focusAddress') return focusAddress();
     // 개발자도구는 보는 세션의 탭에도 연다(보기만 하는 도구, F-HW-13)
     if (a === 'devtools') return toggleDevTools();
+    // 화면 캡처도 보는 세션의 탭에 한다(찍기만 하고 페이지를 바꾸지 않는다, 작업 20261201-capture C2)
+    if (a === 'capture') return capture();
     // 찾기·확대는 내 탭에만(D-7). 아래 읽기 전용 검사와 같이 세션을 보는 중이면 하지 않는다
     if (viewing === null) {
       if (a === 'find') return openFind();

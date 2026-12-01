@@ -39,7 +39,7 @@ export interface AgentSessionEvents {
   agentInputActive(sessionId: string): boolean;
   /** 사람 키 입력을 막았다(키보드 포커스를 사람 쪽으로 돌린다) */
   humanKeyBlocked(sessionId: string): void;
-  /** 사람이 세션 탭을 오른쪽 클릭했다(페이지에는 닿지 않았다). x, y는 탭 안 좌표. 보는 중이면 "검사" 메뉴를 띄운다(카드 20261127-page-devtools D4) */
+  /** 사람이 세션 탭을 오른쪽 클릭했다(페이지에는 닿지 않았다). x, y는 탭 안 좌표. 보는 중이면 "화면 캡처·검사" 메뉴를 띄운다(카드 20261127-page-devtools D4, 작업 20261201-capture) */
   humanRightClick(sessionId: string, contents: WebContents, x: number, y: number): void;
 }
 

@@ -37,6 +37,8 @@ export type LauncherCommand =
   | { type: 'contextMenu'; x: number; y: number }
   /** 시험용: 클립보드 글자 */
   | { type: 'clipboard' }
+  /** 시험용: 클립보드 그림 크기(없으면 0). clear면 먼저 비운다(작업 20261201-capture) */
+  | { type: 'clipboardImage'; clear?: boolean }
   /** 찾기 상태(시험·진단용, 카드 20261128-find-zoom): 찾는 중인지, 이번 실행에서 찾기를 한 탭 종류 */
   | { type: 'findState' };
 
@@ -67,6 +69,7 @@ export type BrowserReply =
   /** 뜬 팝업 메뉴 항목(구분선은 label '-') */
   | { type: 'popup'; items: { label: string; enabled: boolean }[] }
   | { type: 'clipboard'; text: string }
+  | { type: 'clipboardImage'; width: number; height: number }
   /**
    * active: 찾는 탭이 있는지(닫으면 false), searched: findInPage를 부른 탭이 어느 묶음에 있는지(사람 탭 묶음이면 human,
    * 세션 묶음이면 session, 차례대로 같은 것은 한 번), cleared: 찾던 탭에 stopFindInPage('clearSelection')를 부른 횟수
