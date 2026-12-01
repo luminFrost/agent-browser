@@ -80,6 +80,7 @@ describe('녹화 알림 글 (R1·R5·R7)', () => {
     expect(recordingNotice({ error: errno('EACCES') })).toBe('녹화를 저장하지 못했습니다: EACCES');
     expect(recordingNotice({ error: new Error('녹화기 오류') })).toBe('녹화를 저장하지 못했습니다: 녹화기 오류');
     expect(recordingNotice({ unsupported: true })).toBe('이 기기에서는 MP4로 녹화할 수 없습니다');
+    expect(recordingNotice({ empty: true })).toBe('녹화한 내용이 없어 저장하지 않았습니다');
   });
 });
 
@@ -226,6 +227,18 @@ describe('녹화 상태 (R1·R3·R5·R6·R7)', () => {
     await c.whenIdle();
     await tick();
     expect(notices).toHaveLength(1);
+  });
+  it('받은 조각이 없으면(시작하자마자 멈춤) 빈 파일을 남기지 않고 그 이유를 알린다', async () => {
+    const dir = tmp();
+    const { deps, notices, recorders } = fakeDeps(dir);
+    const c = new RecordingController(deps);
+    await c.start(1);
+    recorders[0].events.started();
+    c.stop();
+    recorders[0].events.done();
+    await c.whenIdle();
+    expect(readdirSync(dir)).toEqual([]);
+    expect(notices).toEqual(['녹화한 내용이 없어 저장하지 않았습니다']);
   });
   it('시작 중에 중지하면 녹화기에 바로 멈추라고 한다', async () => {
     const { deps, recorders } = fakeDeps(tmp());

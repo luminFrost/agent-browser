@@ -20,6 +20,8 @@ interface Window {
   /** 조각을 달라고 하는 간격(ms). MP4는 이것을 따르지 않고 키프레임마다 주지만(ADR-0012), 따르는 버전이면 메모리에 덜 쌓인다 */
   const TIMESLICE_MS = 1000;
   let recorder: MediaRecorder | undefined;
+  /** 녹화기가 준비되기 전에 온 중지(시작하자마자 다시 누름). 시작하면 바로 멈춘다 */
+  let stopAsked = false;
   let queue: Promise<void> = Promise.resolve();
   let failed = false;
   const fail = (e: unknown) => {
@@ -52,6 +54,10 @@ interface Window {
     };
     rec.start(TIMESLICE_MS);
     api.started();
+    if (stopAsked) rec.stop();
   };
-  api.onStop(() => { if (recorder && recorder.state !== 'inactive') recorder.stop(); });
+  api.onStop(() => {
+    stopAsked = true;
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+  });
 }

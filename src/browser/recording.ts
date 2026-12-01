@@ -69,7 +69,8 @@ export async function openRecordingFile(dir: string, at: Date): Promise<Recordin
   };
   return {
     append(data) {
-      const written = chain.then(() => fh.write(data)).then(() => undefined);
+      // appendFile은 짧게 써진 만큼을 이어서 다 쓴다(write 한 번은 일부만 쓸 수 있다)
+      const written = chain.then(() => fh.appendFile(data));
       chain = written.catch(() => undefined);
       return written;
     },
@@ -88,11 +89,12 @@ export async function openRecordingFile(dir: string, at: Date): Promise<Recordin
   };
 }
 
-export type RecordingResult = { path: string } | { error: Error } | { unsupported: true };
+export type RecordingResult = { path: string } | { error: Error } | { unsupported: true } | { empty: true };
 /** 녹화 결과 알림 글(R1·R5·R7) */
 export function recordingNotice(r: RecordingResult): string {
   if ('path' in r) return `녹화를 저장했습니다: ${basename(r.path)}`;
   if ('unsupported' in r) return '이 기기에서는 MP4로 녹화할 수 없습니다';
+  if ('empty' in r) return '녹화한 내용이 없어 저장하지 않았습니다';
   return `녹화를 저장하지 못했습니다: ${(r.error as NodeJS.ErrnoException).code ?? r.error.message}`;
 }
 
@@ -133,6 +135,8 @@ interface Run {
   /** 마지막으로 부른 쓰기(오류는 writeError로 옮겨 삼킨다) */
   writes: Promise<void>;
   writeError?: Error;
+  /** 받은 조각 크기의 합. 0이면(시작하자마자 멈춤) 빈 파일을 남기지 않는다 */
+  bytes: number;
   /** 끝내는 중이거나 끝났다(알림은 녹화마다 한 번) */
   ending: boolean;
 }
@@ -152,7 +156,7 @@ export class RecordingController {
   /** 그 탭을 녹화한다. 이미 녹화 중이면 아무것도 하지 않는다(R6) */
   async start(target: number): Promise<void> {
     if (this.current) return;
-    const run: Run = { target, stopRequested: false, stopSent: false, writes: Promise.resolve(), ending: false };
+    const run: Run = { target, stopRequested: false, stopSent: false, writes: Promise.resolve(), bytes: 0, ending: false };
     this.current = run;
     const at = this.deps.now();
     try {
@@ -167,6 +171,7 @@ export class RecordingController {
       started: mine(() => this.deps.show({ target, startedAt: at.getTime() })),
       chunk: (data) => {
         if (this.current !== run || run.ending || run.writeError) return;
+        run.bytes += data.length;
         run.writes = file.append(data).catch((e: Error) => {
           if (run.writeError) return;
           run.writeError = e; // 더 써도 이어지지 않는다(조각이 빠진 MP4). 멈추고 끝나면 알린다
@@ -216,9 +221,9 @@ export class RecordingController {
     run.ending = true;
     await run.writes;
     const file = run.file as RecordingFile;
-    if (run.writeError) {
+    if (run.writeError || run.bytes === 0) {
       await file.abort();
-      return this.end(run, { error: run.writeError });
+      return this.end(run, run.writeError ? { error: run.writeError } : { empty: true });
     }
     try {
       this.end(run, { path: await file.finish() });

@@ -83,7 +83,6 @@ body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color:
 #loading { color: var(--muted); }
 #address:read-only { color: var(--muted); background: var(--field-readonly); }
 
-/* 세션 보는 중(spec-embedded-sessions E2): 머리에 표시하고, 세션 색으로 테두리를 둔다 */
 /* 녹화 중 표시(작업 20261201-recording): 빨간 점 + "녹화" + 경과 시간, 녹화 중인 탭 제목 앞 빨간 점 */
 #recording { display: flex; align-items: center; gap: 6px; margin: 0 0 4px 8px; padding: 3px 10px; border-radius: 6px; background: var(--card); color: var(--recording); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #recording[hidden] { display: none; }
@@ -91,6 +90,7 @@ body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color:
 #recording .dot { animation: recording-blink 1.2s steps(1) infinite; }
 .tab.recording::before { content: ''; flex: none; }
 @keyframes recording-blink { 50% { opacity: .35; } }
+/* 세션 보는 중(spec-embedded-sessions E2): 머리에 표시하고, 세션 색으로 테두리를 둔다 */
 #viewing { display: flex; align-items: center; gap: 8px; margin: 0 0 4px auto; padding: 3px 4px 3px 10px; border-radius: 6px; background: var(--session-tint); color: var(--session); font-weight: 600; white-space: nowrap; }
 #viewing[hidden] { display: none; }
 #viewing .back-to-own { border: 1px solid var(--session); border-radius: 4px; background: var(--card); color: var(--session); font: inherit; font-weight: 400; padding: 2px 8px; }

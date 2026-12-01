@@ -40,11 +40,17 @@ export function startRecorder(target: Electron.WebContents, events: RecorderEven
   const recorder = view.webContents;
   current = { recorder, target };
   let finished = false;
+  /** 멈추라고 했다. 페이지가 준비되기 전에 보낸 알림은 사라질 수 있어 녹화가 시작되면 한 번 더 보낸다 */
+  let stopWanted = false;
+  const sendStop = () => { if (!finished && !recorder.isDestroyed()) recorder.send('recorder:stop'); };
+  // 대상 탭이 닫히면 트랙이 끝나 녹화기가 스스로 멈춘다. 그래도 멈추라고 한 번 더 알린다
+  const onTargetGone = () => { stopWanted = true; sendStop(); };
   const listeners = new Map<string, (e: IpcMainEvent, arg?: unknown) => void>();
   const cleanup = () => {
     for (const [channel, fn] of listeners) ipcMain.off(channel, fn);
     listeners.clear();
     if (current?.recorder === recorder) current = undefined;
+    if (!target.isDestroyed()) target.off('destroyed', onTargetGone);
     // 마지막 알림을 다 받은 뒤 닫는다(같은 틱에 닫으면 뒤따르는 IPC를 잃을 수 있다)
     setImmediate(() => { if (!recorder.isDestroyed()) recorder.close(); });
   };
@@ -59,7 +65,7 @@ export function startRecorder(target: Electron.WebContents, events: RecorderEven
     listeners.set(channel, listener);
     ipcMain.on(channel, listener);
   };
-  on('recorder:started', () => events.started());
+  on('recorder:started', () => { events.started(); if (stopWanted) sendStop(); });
   on('recorder:chunk', (data) => {
     if (data instanceof Uint8Array) events.chunk(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
   });
@@ -69,11 +75,10 @@ export function startRecorder(target: Electron.WebContents, events: RecorderEven
       : { error: new Error(reason && typeof reason === 'object' && 'message' in reason ? String(reason.message) : '녹화기 오류') },
   )));
   recorder.once('render-process-gone', (_e, d) => end(() => events.failed({ error: new Error(`녹화기가 멈췄습니다(${d.reason})`) })));
-  // 대상 탭이 닫히면 트랙이 끝나 녹화기가 스스로 멈춘다. 그래도 멈추라고 한 번 더 알린다
-  target.once('destroyed', () => { if (!finished && !recorder.isDestroyed()) recorder.send('recorder:stop'); });
+  target.once('destroyed', onTargetGone);
   recorder.loadFile(RECORDER_PAGE)
     // getDisplayMedia는 사람의 누름(사용자 동작)이 있어야 하므로 userGesture로 부른다
     .then(() => recorder.executeJavaScript('window.startRecording()', true))
     .catch((e: unknown) => end(() => events.failed({ error: e instanceof Error ? e : new Error(String(e)) })));
-  return { stop: () => { if (!finished && !recorder.isDestroyed()) recorder.send('recorder:stop'); } };
+  return { stop: () => { stopWanted = true; sendStop(); } };
 }

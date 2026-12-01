@@ -232,6 +232,21 @@ if (process.platform === 'darwin') {
     expect(Math.abs(trackSeconds(info) - wall), `길이 ${trackSeconds(info).toFixed(2)} / ${wall.toFixed(2)}`).toBeLessThanOrEqual(DURATION_SLACK_S);
   });
 
+  test('R3: 녹화 중 사람 창을 닫아도(앱 종료가 두 번 불린다) 저장을 기다린 뒤 끝난다', async () => {
+    const url = await go('/rec?tone=1');
+    expect(await mp4Supported(url)).toBe(true);
+    const started = await startRecording();
+    await new Promise((ok) => setTimeout(ok, 2500));
+    const closedAt = Date.now();
+    await ui('window.close()').catch(() => undefined); // 창이 닫히며 연결이 끊길 수 있다
+    await app.exited;
+    expect(Date.now() - closedAt, '종료가 막히지 않는다').toBeLessThan(15_000);
+    const { info } = await nextRecording();
+    expect(handlers(info)).toEqual(['soun', 'vide']);
+    const wall = (closedAt - started) / 1000;
+    expect(Math.abs(trackSeconds(info) - wall), `길이 ${trackSeconds(info).toFixed(2)} / ${wall.toFixed(2)}`).toBeLessThanOrEqual(DURATION_SLACK_S);
+  });
+
   test('R4: 소리 없는 페이지를 녹화하면 오류 없이 저장되고 영상이 있다. 소리 트랙은 무음이다', async () => {
     const url = await go('/rec');
     expect(await mp4Supported(url)).toBe(true);
@@ -292,6 +307,22 @@ if (process.platform === 'darwin') {
     await new Promise((ok) => setTimeout(ok, 1500));
     expect(recordings(), '녹화 파일은 하나').toHaveLength(1);
     expect([(await indicator()).shown, await menuLabel('record')]).toEqual([false, '녹화 시작']);
+  });
+  test('R6: 시작하자마자 다시 누르면(녹화기가 준비되기 전) 그 녹화가 멈추고, 빈 파일은 남기지 않으며, 다시 시작할 수 있다', async () => {
+    const url = await go('/rec?tone=1');
+    expect(await mp4Supported(url)).toBe(true);
+    await Promise.all([menu('record'), menu('record')]);
+    expect(await menuLabel('record'), '전제: 두 번째 누름은 시작 중인 녹화를 멈추는 것').toBe('녹화 중지');
+    await waitFor(async () => (await menuLabel('record')) === '녹화 시작', '녹화가 끝남(멈추지 못하면 계속 녹화 중지)');
+    await waitFor(async () => /^녹화(를 저장했습니다: |한 내용이 없어)/.test(await toast()), '끝난 알림');
+    expect((await indicator()).shown).toBe(false);
+    expect(parts(), '임시 파일 없음').toEqual([]);
+    // 조각이 왔으면 열 수 있는 MP4, 안 왔으면 파일 없음(빈 MP4를 남기지 않는다)
+    for (const f of recordings()) { expect(handlers(readMp4(readFileSync(join(downloads, f)))), f).toEqual(['soun', 'vide']); seen.add(f); }
+    await startRecording();
+    await new Promise((ok) => setTimeout(ok, 1500));
+    await menu('record');
+    expect(handlers((await nextRecording()).info)).toEqual(['soun', 'vide']);
   });
 } else {
   test('R7: MP4로 녹화할 수 없는 곳에서는 "녹화 시작"이 이유를 알리고 녹화 표시가 생기지 않으며 앱이 멈추지 않는다', async () => {

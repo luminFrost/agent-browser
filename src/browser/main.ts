@@ -475,12 +475,15 @@ app.on('window-all-closed', () => app.quit());
  * 녹화 중에 끝나면(메뉴 종료, 창 닫기, 런처 quit) 녹화를 멈춰 저장한 뒤 끝낸다. 상한을 넘으면 그대로 끝낸다(R3, ADR-0012 4).
  * 녹화기 view는 창에 붙어 있지 않아 창이 닫혀도 마지막 조각을 보낸다
  */
-let quitAfterRecording = false;
+let recordingQuit: 'none' | 'waiting' | 'ready' = 'none';
 app.on('before-quit', (e) => {
-  if (quitAfterRecording || !recording?.active) return;
+  if (recordingQuit === 'ready') return;
+  // 기다리는 동안 오는 종료(창을 닫으면 closed와 window-all-closed가 두 번 부른다, 다시 누른 ⌘Q)도 막는다
+  if (recordingQuit === 'waiting') { e.preventDefault(); return; }
+  if (!recording?.active) return;
   e.preventDefault();
-  quitAfterRecording = true;
-  void recording.finishForQuit(RECORDING_QUIT_WAIT_MS).then(() => app.quit());
+  recordingQuit = 'waiting';
+  void recording.finishForQuit(RECORDING_QUIT_WAIT_MS).then(() => { recordingQuit = 'ready'; app.quit(); });
 });
 
 /** 앱을 다시 열면(Dock·Finder → activate, 두 번째 실행 → 런처의 focus) 사람 창을 앞으로 가져온다 */
