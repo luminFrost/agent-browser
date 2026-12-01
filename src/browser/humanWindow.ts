@@ -81,7 +81,7 @@ export interface HumanWindow {
   toast(text: string): void;
   /** 패널 맨 위 업데이트 줄(카드 20261123-update-notice) */
   showUpdate(state: UpdateState): void;
-  /** 사람이 세션 탭을 오른쪽 클릭했다. 그 세션의 보이는 탭이면 "검사"만 띄운다(카드 20261127-page-devtools D4) */
+  /** 사람이 세션 탭을 오른쪽 클릭했다. 그 세션의 보이는 탭이면 "화면 캡처·검사"만 띄운다(카드 20261127-page-devtools D4, 작업 20261201-capture) */
   sessionRightClick(sessionId: string, contents: Electron.WebContents, x: number, y: number): void;
   /** 찾기 상태(시험 진단 findState, 카드 20261128-find-zoom) */
   findState(): { active: boolean; searched: ('human' | 'session' | 'other')[]; cleared: number };
@@ -110,8 +110,8 @@ export interface HumanWindowEvents {
   themeMenu(x: number, y: number): void;
   /** 창 안 좌표에 팝업 메뉴를 띄운다(오른쪽 클릭 메뉴) */
   popupMenu(items: MenuItemConstructorOptions[], x: number, y: number): void;
-  /** 화면 캡처 그림(PNG)을 저장한다. 결과는 toast로 알린다(작업 20261201-capture) */
-  saveCapture(png: Buffer): void;
+  /** 화면 캡처 그림(PNG)을 저장한다. 결과(클립보드 복사 성공 여부 포함)는 toast로 알린다(작업 20261201-capture) */
+  saveCapture(png: Buffer, clipboardOk: boolean): void;
 }
 
 /** 따라 보기 설정을 읽고 남기는 곳(프로필의 settings.json) */
@@ -391,8 +391,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     const image = await contents.capturePage();
     if (image.isEmpty()) { toast('캡처할 화면이 없습니다'); return; }
     const png = image.toPNG();
-    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })]).catch(() => undefined);
-    events.saveCapture(png);
+    const clipboardOk = await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })]).then(() => true, () => false);
+    events.saveCapture(png, clipboardOk);
   };
   const capture = () => { captureShown().catch(() => toast('캡처하지 못했습니다')); };
   /** 탭 안 좌표 → 창 안 좌표(보이는 탭 자리 기준) */

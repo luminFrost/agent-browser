@@ -10,8 +10,8 @@ import { AgentInputGate, AGENT_INPUT_GRACE_MS } from './agentInput';
 import { installFormGate } from './gate/formGate';
 import { installDownloadGate } from './gate/downloadGate';
 import { startUpdater, type Updater } from './updater';
-import { basename, join } from 'node:path';
-import { saveCapture } from './capture';
+import { join } from 'node:path';
+import { captureNotice, saveCapture } from './capture';
 import { readFile, writeFile } from 'node:fs/promises';
 import { countLinks, mergeImported, parseBookmarkHtml, toBookmarkHtml } from './bookmarkFile';
 import { iconResponseToDataUrl } from './favicon';
@@ -498,10 +498,10 @@ app.whenReady().then(() => {
     themeMenu,
     popupMenu: popupAt,
     // 화면 캡처는 다운로드 폴더에 덮어쓰지 않고 저장한다(작업 20261201-capture C1·C4·C5)
-    saveCapture: (png) => {
+    saveCapture: (png, clipboardOk) => {
       saveCapture(downloadsDir, png, new Date()).then(
-        (path) => human?.toast(`캡처를 저장했습니다: ${basename(path)}`),
-        (e: NodeJS.ErrnoException) => human?.toast(`캡처를 저장하지 못했습니다: ${e.code ?? e.message}`),
+        (path) => human?.toast(captureNotice({ path }, clipboardOk)),
+        (error: NodeJS.ErrnoException) => human?.toast(captureNotice({ error }, clipboardOk)),
       );
     },
   }, {

@@ -143,7 +143,7 @@ test('D3: 내 탭 오른쪽 클릭 메뉴. 링크는 오른쪽 새 탭(활성 �
   expect((await pageTools()).ui).toBe(false);
 });
 
-test('D4: 세션을 보는 중 오른쪽 클릭은 "검사" 하나뿐이고, 페이지는 contextmenu·mousedown을 받지 않는다', async () => {
+test('D4: 세션을 보는 중 오른쪽 클릭은 "화면 캡처·검사"뿐이고(작업 20261201-capture), 페이지는 contextmenu·mousedown을 받지 않는다', async () => {
   const a = await createSession(app);
   const { page } = await open(a, '/menu');
   await view(a.id);

@@ -1,9 +1,9 @@
 // 작업 20261201-capture (docs/spec-capture.md) C1·C4: 캡처 파일 이름과 덮어쓰지 않는 저장
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { captureFileName, saveCapture } from './capture';
+import { captureFileName, captureNotice, saveCapture } from './capture';
 
 const AT = new Date(2026, 11, 1, 9, 5, 3); // 지역 시각 2026-12-01 09:05:03
 const png = (s: string) => Buffer.from(s);
@@ -35,7 +35,27 @@ describe('덮어쓰지 않는 저장 (C4)', () => {
     expect(new Set(paths).size).toBe(4);
     expect(paths.map((p) => readFileSync(p, 'utf8')).sort()).toEqual(['a', 'b', 'c', 'd']);
   });
-  it('폴더에 쓸 수 없으면 오류를 던진다(EEXIST가 아닌 오류는 다른 이름으로 다시 하지 않는다)', async () => {
-    await expect(saveCapture(join(tmpdir(), 'no-such-dir-cap', 'x'), png('a'), AT)).rejects.toThrow(/ENOENT/);
+  it('다운로드 폴더가 아직 없으면 만들고 저장한다(파일 다운로드와 같이, 검토 지적)', async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'cap-')), 'Downloads', 'new');
+    const path = await saveCapture(dir, png('a'), AT);
+    expect(readFileSync(path, 'utf8')).toBe('a');
+  });
+  it('폴더를 만들 수도 쓸 수도 없으면 오류를 던진다(EEXIST가 아닌 오류는 다른 이름으로 다시 하지 않는다)', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'cap-')), 'not-a-dir');
+    writeFileSync(file, 'x');
+    await expect(saveCapture(join(file, 'sub'), png('a'), AT)).rejects.toThrow(/ENOTDIR|EEXIST/);
+  });
+});
+
+describe('캡처 결과 알림 (C1·C5, 검토 지적: 클립보드 실패도 알린다)', () => {
+  it('저장·복사 성공', () => {
+    expect(captureNotice({ path: '/d/Agent Browser 캡처 a.png' }, true)).toBe('캡처를 저장했습니다: Agent Browser 캡처 a.png');
+  });
+  it('저장 실패면 이유(오류 코드)', () => {
+    expect(captureNotice({ error: Object.assign(new Error('x'), { code: 'EACCES' }) }, true)).toBe('캡처를 저장하지 못했습니다: EACCES');
+  });
+  it('클립보드 복사 실패면 덧붙인다(저장 성공·실패 모두)', () => {
+    expect(captureNotice({ path: '/d/a.png' }, false)).toBe('캡처를 저장했습니다: a.png (클립보드 복사 실패)');
+    expect(captureNotice({ error: Object.assign(new Error('x'), { code: 'EACCES' }) }, false)).toBe('캡처를 저장하지 못했습니다: EACCES (클립보드 복사 실패)');
   });
 });
