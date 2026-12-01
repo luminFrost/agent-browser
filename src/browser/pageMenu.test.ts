@@ -1,6 +1,6 @@
 // 카드 20261127-page-devtools D3·D4: 페이지 오른쪽 클릭 메뉴(F-BR-07)와 검사(F-BR-06·F-HW-13)
 import { describe, expect, it } from 'vitest';
-import { canOpenInNewTab, pageContextMenu, viewingContextMenu, INSPECT_ACCELERATOR, type PageMenuActions, type PageMenuParams } from './pageMenu';
+import { canOpenInNewTab, pageContextMenu, viewingContextMenu, INSPECT_ACCELERATOR, CAPTURE_ACCELERATOR, type PageMenuActions, type PageMenuParams } from './pageMenu';
 
 const NONE: PageMenuParams = {
   linkURL: '', srcURL: '', mediaType: 'none', selectionText: '', isEditable: false,
@@ -14,6 +14,7 @@ const actions: PageMenuActions = {
   forward: () => calls.push('forward'),
   reload: () => calls.push('reload'),
   inspect: () => calls.push('inspect'),
+  capture: () => calls.push('capture'),
 };
 const NAV = { canGoBack: true, canGoForward: false };
 type Item = { label?: string; type?: string; role?: string; enabled?: boolean; accelerator?: string; click?: () => void };
@@ -58,14 +59,16 @@ describe('내 탭 오른쪽 클릭 메뉴 (D3)', () => {
     ]);
   });
 
-  it('그 밖: 뒤로·앞으로·새로고침(갈 수 없으면 꺼짐)', () => {
+  it('그 밖: 뒤로·앞으로·새로고침(갈 수 없으면 꺼짐)·화면 캡처(작업 20261201-capture C3)', () => {
     calls.length = 0;
     const m = pageContextMenu(NONE, NAV, actions) as Item[];
-    expect(labels(m)).toEqual(['뒤로', '앞으로', '새로고침', '-', '검사']);
+    expect(labels(m)).toEqual(['뒤로', '앞으로', '새로고침', '화면 캡처', '-', '검사']);
+    expect(item(m, '화면 캡처').accelerator).toBe(CAPTURE_ACCELERATOR);
     expect([item(m, '뒤로').enabled, item(m, '앞으로').enabled, item(m, '새로고침').enabled]).toEqual([true, false, true]);
     item(m, '뒤로').click?.();
     item(m, '새로고침').click?.();
-    expect(calls).toEqual(['back', 'reload']);
+    item(m, '화면 캡처').click?.();
+    expect(calls).toEqual(['back', 'reload', 'capture']);
   });
 
   it('새 탭에서 열기는 http·https·data·blob만. 다른 주소면 꺼진다(복사는 된다)', () => {
@@ -83,11 +86,12 @@ describe('내 탭 오른쪽 클릭 메뉴 (D3)', () => {
 });
 
 describe('세션을 보는 중 오른쪽 클릭 메뉴 (D4)', () => {
-  it('검사 하나만', () => {
+  it('화면 캡처와 검사만(작업 20261201-capture C2)', () => {
     calls.length = 0;
-    const m = viewingContextMenu(() => calls.push('inspect')) as Item[];
-    expect(labels(m)).toEqual(['검사']);
-    m[0].click?.();
-    expect(calls).toEqual(['inspect']);
+    const m = viewingContextMenu(() => calls.push('inspect'), () => calls.push('capture')) as Item[];
+    expect(labels(m)).toEqual(['화면 캡처', '-', '검사']);
+    item(m, '검사').click?.();
+    item(m, '화면 캡처').click?.();
+    expect(calls).toEqual(['inspect', 'capture']);
   });
 });
