@@ -15,7 +15,7 @@ export interface UpdateMenu { check(): void }
 /** 탭 단축키 동작(카드 20261125-tab-usability K2). selectTab은 1~8번째 또는 마지막 */
 export type TabAction = 'newTab' | 'reopenTab' | 'duplicateTab' | 'closeTab' | 'focusAddress' | 'reload' | 'back' | 'forward'
   | 'nextTab' | 'prevTab' | 'toggleBookmark' | 'importBookmarksFile' | 'exportBookmarksFile' | 'newBookmarkFolder' | 'devtools'
-  | 'find' | 'findNext' | 'findPrev' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'capture' | { selectTab: number | 'last' };
+  | 'find' | 'findNext' | 'findPrev' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'capture' | 'record' | { selectTab: number | 'last' };
 /** 메뉴의 탭 동작을 부를 곳(사람 창) */
 export interface TabMenu { run(action: TabAction): void }
 /** 메뉴 "북마크" 아래 목록과 고를 때 부를 곳(카드 20261125-bookmarks) */
@@ -72,6 +72,8 @@ export function themePopupMenu(current: ThemeMode, pick: (mode: ThemeMode) => vo
 }
 /** 숫자로 고르는 탭 수(⌘1~⌘8). ⌘9는 마지막 탭(Chrome과 같다) */
 const NUMBERED_TABS = 8;
+/** 녹화 시작·중지 단축키(작업 20261201-recording). Chrome에서 ⇧⌘R은 강력 새로고침이지만 이 앱 새로고침은 ⌘R 하나다 */
+export const RECORD_ACCELERATOR = 'CmdOrCtrl+Shift+R';
 /** 메뉴 "업데이트 확인…" 항목 id */
 export const UPDATE_CHECK_MENU_ID = 'update-check';
 
@@ -80,7 +82,7 @@ export const UPDATE_CHECK_MENU_ID = 'update-check';
  * 다시 로드·개발자 도구로 사람 창 UI를 다시 불러오거나 열 수 있다. 종료·편집(복사·붙여넣기 단축키)·보기(화면 모드)·창만 둔다.
  */
 export function appMenuTemplate(
-  platform: NodeJS.Platform, appName: string, theme: ThemeMenu, update: UpdateMenu, tabs: TabMenu, bookmarks: BookmarkMenu,
+  platform: NodeJS.Platform, appName: string, theme: ThemeMenu, update: UpdateMenu, tabs: TabMenu, bookmarks: BookmarkMenu, recording = false,
 ): MenuItemConstructorOptions[] {
   const act = (id: string, label: string, accelerator: string, action: TabAction): MenuItemConstructorOptions => ({ id, label, accelerator, click: () => tabs.run(action) });
   // 파일: 탭을 열고 닫는다(Chrome의 파일 메뉴와 같은 자리·단축키)
@@ -145,6 +147,8 @@ export function appMenuTemplate(
       act('devtools', '개발자도구', INSPECT_ACCELERATOR, 'devtools'),
       // 지금 보이는 탭(내 탭 또는 보는 세션의 탭)의 보이는 부분을 PNG로(작업 20261201-capture)
       act('capture', '화면 캡처', CAPTURE_ACCELERATOR, 'capture'),
+      // 지금 보이는 내 탭의 화면·소리를 MP4로(작업 20261201-recording). 녹화 중이면 같은 자리가 "녹화 중지"(하나씩, R6)
+      act('record', recording ? '녹화 중지' : '녹화 시작', RECORD_ACCELERATOR, 'record'),
       { type: 'separator' },
       {
       label: '테마',
