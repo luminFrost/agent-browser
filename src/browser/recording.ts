@@ -14,6 +14,8 @@ export function recordingFileName(at: Date, n = 1): string {
 }
 const partName = (at: Date, n: number) => `.${recordingFileName(at, n)}.part`;
 
+/** 앱 종료 때 녹화 마무리(마지막 조각·저장)를 기다리는 상한(ms). 넘으면 그대로 끝낸다(R3: 종료가 막히지 않게) */
+export const RECORDING_QUIT_WAIT_MS = 10_000;
 /** 같은 초에 이름을 바꿔 가며 시도할 최대 수(capture.ts와 같은 뜻) */
 const MAX_SAME_NAME_TRIES = 100;
 /** 하드 링크를 못 하는 파일 시스템(FAT·SMB 등)이면 덮어쓰지 않는 복사로 옮긴다 */
