@@ -108,7 +108,7 @@ export function startUpdater(enabled: boolean, show: (s: UpdateState) => void, q
       if (!res.ok || !res.body) throw new Error(`dmg를 받지 못했다(HTTP ${res.status})`);
       await pipeline(Readable.fromWeb(res.body as WebReadableStream<Uint8Array>), createWriteStream(file));
       // 서명을 확인한 뒤에만 설치 스크립트를 띄운다. 맞지 않으면 받은 dmg를 지우고 앱은 그대로 둔다
-      if (!(await verifyUpdateFile(file, signature.toString('utf8'), updatePublicKey()))) {
+      if (!(await verifyUpdateFile(file, target.version, signature.toString('utf8'), updatePublicKey()))) {
         rmSync(file, { force: true });
         throw new Error(SIGNATURE_MISMATCH);
       }

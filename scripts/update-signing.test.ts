@@ -40,14 +40,25 @@ describe('업데이트 서명 스크립트', () => {
     run(['sign', dmg, '--key', key]);
     expect(existsSync(`${dmg}.sig`)).toBe(true);
     const sig = readFileSync(`${dmg}.sig`, 'utf8');
-    expect(await verifyUpdateFile(dmg, sig, pub)).toBe(true);
+    expect(await verifyUpdateFile(dmg, '9.9.9', sig, pub)).toBe(true);
+    expect(await verifyUpdateFile(dmg, '9.9.8', sig, pub)).toBe(false); // 버전이 묶여 있다
     writeFileSync(dmg, Buffer.from('dmg body '.repeat(5000) + 'x'));
-    expect(await verifyUpdateFile(dmg, sig, pub)).toBe(false);
+    expect(await verifyUpdateFile(dmg, '9.9.9', sig, pub)).toBe(false);
+  });
+
+  it('sign: dmg 이름에서 버전을 읽지 못하면 실패하고 서명 파일을 만들지 않는다', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ab-sign-'));
+    const key = join(dir, 'k.pem');
+    run(['keygen', '--key', key]);
+    const dmg = join(dir, 'renamed.dmg');
+    writeFileSync(dmg, 'x');
+    expect(runFails(['sign', dmg, '--key', key])).toContain('버전');
+    expect(existsSync(`${dmg}.sig`)).toBe(false);
   });
 
   it('sign: 키 파일이 없으면 실패하고 서명 파일을 만들지 않는다', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ab-sign-'));
-    const dmg = join(dir, 'a.dmg');
+    const dmg = join(dir, 'Agent-Browser-1.0.0-arm64.dmg');
     writeFileSync(dmg, 'x');
     expect(runFails(['sign', dmg, '--key', join(dir, 'none.pem')])).toContain('키');
     expect(existsSync(`${dmg}.sig`)).toBe(false);

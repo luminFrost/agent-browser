@@ -10,6 +10,7 @@ import { test, expect } from '@playwright/test';
 import { launch, humanUi, evaluate, waitFor, tempDir } from './helpers';
 import type { RunningApp } from '../../src/launcher/app';
 import { UPDATE_DOWNLOAD_DIR, UPDATE_FIRST_CHECK_DELAY_MS, appBundlePath } from '../../src/browser/update';
+import { signedMessage } from '../../src/browser/updateSignature';
 // 개발 실행의 브라우저 실행 파일(electron 패키지가 경로 문자열을 내보낸다)
 import electronPath from 'electron';
 
@@ -19,7 +20,8 @@ const DMG_BODY = 'fake dmg bytes 9.9.9';
 const testKey = generateKeyPairSync('ed25519');
 const otherKey = generateKeyPairSync('ed25519');
 const TEST_PUBLIC_KEY = testKey.publicKey.export({ type: 'spki', format: 'pem' }).toString();
-const signBody = (body: string, key = testKey) => sign(null, createHash('sha256').update(body).digest(), key.privateKey).toString('base64');
+const signBody = (body: string, key = testKey, version = '9.9.9') =>
+  sign(null, signedMessage(version, createHash('sha256').update(body).digest('hex')), key.privateKey).toString('base64');
 
 let app: RunningApp | undefined;
 let server: Server;
@@ -160,10 +162,13 @@ test('U2: dmg 받기가 실패하면 실패 문구와 다시 누를 버튼이 �
   expect((await app!.request({ type: 'listWindows' }, 'windows')).windows.length).toBe(1);
 });
 
+/** 잘못 띄웠다면 설치 스크립트가 결과 파일을 쓸 만한 시간 */
+const INSTALLER_SPAWN_GRACE_MS = 1000;
 // 작업 20261202-hardening H5: 서명이 없거나 틀리거나 dmg가 바뀌면 설치하지 않는다(ADR-0013)
 const H5_CASES = [
   { name: '서명 파일이 Release에 없음', setup: () => { latest = { status: 200, body: release('v9.9.9', undefined, false) }; }, reason: '서명이 없어', downloads: false },
   { name: '다른 키의 서명(계정이 털려 가짜 dmg와 서명을 함께 올림)', setup: () => { sigBody = signBody(DMG_BODY, otherKey); }, reason: '서명이 맞지 않아', downloads: true },
+  { name: '옛 버전에 서명한 dmg를 새 버전 이름으로 다시 올림(되돌리기)', setup: () => { sigBody = signBody(DMG_BODY, testKey, '0.3.0'); }, reason: '서명이 맞지 않아', downloads: true },
   { name: '받은 dmg가 1바이트 바뀜', setup: () => { dmgBody = DMG_BODY.replace('9.9.9', '9.9.8'); }, reason: '서명이 맞지 않아', downloads: true },
 ];
 for (const c of H5_CASES) {
@@ -177,7 +182,7 @@ for (const c of H5_CASES) {
     await waitFor(async () => (await banner()).text.includes('업데이트 실패'), '실패 문구');
     expect((await banner()).text).toContain(c.reason);
     expect(hits.includes('GET /dmg')).toBe(c.downloads); // 전제: 서명이 있으면 받기까지 갔다
-    await new Promise((r) => setTimeout(r, 1000)); // 설치 스크립트가 뜰 틈을 준다
+    await new Promise((r) => setTimeout(r, INSTALLER_SPAWN_GRACE_MS)); // 설치 스크립트가 뜰 틈을 준다
     expect(existsSync(inst.out)).toBe(false);
     expect(existsSync(join(tmpdir(), UPDATE_DOWNLOAD_DIR, 'Agent-Browser-9.9.9-arm64.dmg'))).toBe(false);
     expect((await app!.request({ type: 'listWindows' }, 'windows')).windows.length).toBe(1); // 앱은 그대로 돈다

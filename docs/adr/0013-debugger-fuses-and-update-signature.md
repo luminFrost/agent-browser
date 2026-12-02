@@ -15,14 +15,14 @@
    - `runAsNode` 켬(런처가 쓴다)
    - `cookieEncryption` 끔(결정 4)
    - electron-builder 26이 묶을 때 바꾼다. 새 의존성은 없다.
-2. **런처 SIGUSR1:** Node 모드에서는 `nodeCliInspect` 퓨즈를 꺼도 SIGUSR1이 디버거(127.0.0.1:9229)를 켠다(2026-12-02 묶은 앱으로 확인). 그래서 `src/launcher/cli.ts`가 맨 먼저 SIGUSR1 처리기를 단다. 처리기가 있으면 Node가 디버거를 켜지 않는다(확인).
+2. **런처 SIGUSR1:** Node 모드에서는 `nodeCliInspect` 퓨즈를 꺼도 SIGUSR1이 디버거(127.0.0.1:9229)를 켠다(2026-12-02 묶은 앱으로 확인). 그래서 `src/launcher/cli.ts`가 가장 먼저 불러오는 `blockInspectSignal.ts`에서 SIGUSR1 처리기를 단다(다른 모듈을 적재하는 사이에도 막는다). 처리기가 있으면 Node가 디버거를 켜지 않는다(확인).
    - 브라우저 main(Electron 모드)은 퓨즈가 꺼져 있으면 SIGUSR1의 기본 동작으로 꺼진다. 디버거는 열리지 않는다.
 3. **업데이트 서명:**
-   - 서명 대상은 dmg의 SHA-256(32바이트)이고, ed25519로 서명해 base64로 쓴다. 파일 이름은 `<dmg 이름>.sig`이다.
+   - 서명 대상은 `agent-browser-update\nversion=<버전>\nsha256=<dmg SHA-256 hex>\n` 글이고, ed25519로 서명해 base64로 쓴다. 파일 이름은 `<dmg 이름>.sig`이다. 버전을 묶어, 옛 버전에 정상 서명한 dmg를 새 버전 이름으로 다시 올려도 통과하지 못한다(되돌리기 공격, 자체 코드 리뷰 지적).
    - 비밀 키는 릴리스하는 Mac의 `~/.config/agent-browser/update-signing-key.pem`(0600)에만 둔다. 공개 키는 `src/browser/updateSignature.ts`에 넣는다.
    - CI가 Release를 올린 뒤 사람이 이 Mac에서 `scripts/update-signing.mjs sign`으로 `.sig`를 만들어 올린다(`docs/setup.md`).
    - 앱은 서명 파일이 없으면 dmg를 받지 않고, 서명이 맞지 않으면 받은 dmg를 지운다. 둘 다 설치 스크립트를 띄우지 않고 앱을 끄지 않는다. 이유는 한국어로 패널에 보인다.
-   - 서명을 dmg 전체가 아니라 SHA-256에 하는 이유: Node의 ed25519는 스트림 서명을 받지 않는다. dmg(약 120MB)를 메모리에 다 올리지 않으려고 해시를 스트림으로 구한다.
+   - 서명을 dmg 전체가 아니라 해시를 적은 글에 하는 이유: Node의 ed25519는 스트림 서명을 받지 않는다. dmg(약 120MB)를 메모리에 다 올리지 않으려고 해시를 스트림으로 구한다.
    - 공개 키를 바꾸는 환경 변수 `AGENT_BROWSER_UPDATE_PUBLIC_KEY`는 개발 실행(`!app.isPackaged`, 시험)만 읽는다.
    - 사람 선택(2026-12-02): GitHub이 주는 지문만 확인하면 계정이 털렸을 때 막지 못하므로 이 Mac의 키를 쓴다.
 4. **쿠키 암호화는 미룬다(개선 과제 K6):**

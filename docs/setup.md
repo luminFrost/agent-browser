@@ -105,7 +105,7 @@ dmg는 GitHub Actions의 macOS(arm64) 러너가 만든다(`.github/workflows/rel
 2. 둘 중 하나로 실행한다.
    - 태그: `git tag v<버전> && git push origin v<버전>` (태그와 `package.json` 버전이 다르면 CI가 멈춘다)
    - 수동: GitHub의 Actions → release → Run workflow (그 버전으로 태그를 만든다)
-3. 같은 버전으로 다시 실행하면 그 Release의 파일을 바꿔 올린다.
+3. 같은 버전으로 다시 실행하면 그 Release의 파일을 바꿔 올린다. dmg가 바뀌므로 4의 서명을 다시 해 `.sig`도 바꿔 올린다(옛 서명이 남으면 모든 앱의 업데이트가 "서명이 맞지 않아"로 실패한다).
 4. **업데이트 서명을 덧붙인다(이 Mac에서, 사람이 한다. ADR-0013).** 앱 안 업데이트는 dmg의 서명을 확인한 뒤에만 설치한다. 서명을 덧붙이기 전에는 앱이 그 업데이트를 설치하지 않는다("서명이 없어 설치하지 않았습니다"). CI가 Release를 올린 뒤:
    ```bash
    rm -rf /tmp/agent-browser-sign && mkdir -p /tmp/agent-browser-sign

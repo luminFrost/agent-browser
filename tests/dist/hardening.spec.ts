@@ -14,6 +14,8 @@ const INSPECT_PORT = 39_229;
 const NODE_OPTIONS_PORT = 39_230;
 /** Node 디버거의 기본 포트(SIGUSR1로 켜질 때) */
 const DEFAULT_INSPECT_PORT = 9229;
+/** SIGUSR1을 받은 Node가 디버거를 켤 만한 시간(켜지면 수십 ms 안에 듣는다) */
+const INSPECTOR_START_GRACE_MS = 1000;
 
 async function waitFor<T>(fn: () => T | undefined | false | Promise<T | undefined | false>, what: string, timeoutMs = 20_000): Promise<T> {
   const until = Date.now() + timeoutMs;
@@ -94,7 +96,7 @@ for (const way of ['--inspect-brk 인자', 'NODE_OPTIONS=--inspect-brk'] as cons
       const launcher = launcherOf(profile);
       expect(launcher).toBeDefined();
       process.kill(launcher!, 'SIGUSR1');
-      await new Promise((r) => setTimeout(r, 1000));
+      await new Promise((r) => setTimeout(r, INSPECTOR_START_GRACE_MS));
       expect(listening(DEFAULT_INSPECT_PORT)).toBe(false);
     } finally {
       app.starter.kill('SIGKILL');

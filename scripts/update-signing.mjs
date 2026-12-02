@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // 업데이트 dmg 서명(작업 20261202-hardening, ADR-0013). 릴리스하는 Mac에서만 쓴다. 비밀 키는 저장소·GitHub에 두지 않는다.
 //   node scripts/update-signing.mjs keygen [--key <경로>]   한 번만: 비밀 키(0600)를 만들고 공개 키를 출력한다
-//   node scripts/update-signing.mjs sign <dmg> [--key <경로>] <dmg>.sig(dmg SHA-256에 대한 ed25519 서명, base64)를 쓴다
+//   node scripts/update-signing.mjs sign <dmg> [--key <경로>] <dmg>.sig(버전 + dmg SHA-256 글에 대한 ed25519 서명, base64)를 쓴다.
+//                                                       버전은 dmg 이름(Agent-Browser-<버전>-arm64.dmg)에서 읽는다
 //   node scripts/update-signing.mjs pubkey [--key <경로>]    비밀 키에서 공개 키를 다시 출력한다
 // 앱은 src/browser/updateSignature.ts의 공개 키로 확인한다.
+import { Buffer } from 'node:buffer';
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -11,6 +13,10 @@ import { dirname } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
 const DEFAULT_KEY = `${homedir()}/.config/agent-browser/update-signing-key.pem`;
+/** dmg 이름(package.json build.dmg.artifactName). 버전을 여기서 읽는다 */
+const DMG_NAME = /(?:^|\/)Agent-Browser-(\d+\.\d+\.\d+)-arm64\.dmg$/;
+/** 서명하는 글: src/browser/updateSignature.ts의 signedMessage와 같아야 한다 */
+const signedMessage = (version, sha256Hex) => Buffer.from(`agent-browser-update\nversion=${version}\nsha256=${sha256Hex}\n`);
 
 const fail = (message) => { console.error(`update-signing: ${message}`); process.exit(1); };
 const args = process.argv.slice(2);
@@ -38,12 +44,15 @@ if (command === 'keygen') {
 } else if (command === 'sign') {
   const dmg = args[1];
   if (!dmg || dmg === '--key' || !existsSync(dmg)) fail(`서명할 dmg가 없다: ${dmg ?? '(없음)'}`);
+  const version = DMG_NAME.exec(dmg)?.[1];
+  if (!version) fail(`dmg 이름에서 버전을 읽지 못했다(Agent-Browser-<버전>-arm64.dmg여야 한다): ${dmg}`);
   const key = readPrivateKey();
   const hash = createHash('sha256');
   await pipeline(createReadStream(dmg), hash);
-  const signature = sign(null, hash.digest(), key).toString('base64');
+  const sha256 = hash.digest('hex');
+  const signature = sign(null, signedMessage(version, sha256), key).toString('base64');
   writeFileSync(`${dmg}.sig`, `${signature}\n`);
-  console.log(`서명: ${dmg}.sig`);
+  console.log(`서명: ${dmg}.sig (버전 ${version}, SHA-256 ${sha256})`);
 } else if (command === 'pubkey') {
   process.stdout.write(publicPem(readPrivateKey()));
 } else {
