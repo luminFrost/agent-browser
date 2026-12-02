@@ -47,6 +47,14 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false' # 서명하지 않는다(ad-hoc). spec-mac-app
 
+      # 업데이트 서명 전 바꿔치기 막기(ADR-0013): 사람이 이 Mac에서 서명할 때 이 지문과 맞춰 본다(docs/setup.md Release 4)
+      - name: dmg 지문
+        run: |
+          DMG="release/Agent-Browser-$VERSION-arm64.dmg"
+          SUM="$(shasum -a 256 "$DMG" | cut -d' ' -f1)"
+          echo "dmg SHA-256: $SUM"
+          echo "dmg SHA-256: \`$SUM\`" >> "$GITHUB_STEP_SUMMARY"
+
       - name: 묶은 앱 시험
         run: npx playwright test -c playwright.dist.config.ts
         env:

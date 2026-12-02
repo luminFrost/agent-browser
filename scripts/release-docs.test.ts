@@ -135,6 +135,14 @@ describe('업데이트 서명 절차 (H6)', () => {
     expect(section).toMatch(/저장소[^\n]*올리지 않는다|GitHub[^\n]*올리지 않는다/);
   });
 
+  it('CI가 만든 dmg의 지문을 실행 기록에 남기고, 서명 명령은 그 지문(--sha256)과 맞춰 본다(서명 전 바꿔치기 막기)', () => {
+    expect(workflow).toMatch(/shasum -a 256 "\$DMG"/);
+    expect(workflow).toContain('GITHUB_STEP_SUMMARY');
+    expect(workflow).toContain('dmg SHA-256');
+    expect(section).toMatch(/node scripts\/update-signing\.mjs sign [^\n]*--sha256/);
+    expect(section).toContain('dmg SHA-256');
+  });
+
   it('서명을 덧붙이기 전에는 앱이 그 업데이트를 설치하지 않는다는 안내가 있다', () => {
     expect(section).toMatch(/서명[^\n]*전에는[^\n]*설치하지 않는다/);
   });

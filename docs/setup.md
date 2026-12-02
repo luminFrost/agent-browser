@@ -110,9 +110,13 @@ dmg는 GitHub Actions의 macOS(arm64) 러너가 만든다(`.github/workflows/rel
    ```bash
    rm -rf /tmp/agent-browser-sign && mkdir -p /tmp/agent-browser-sign
    gh release download v<버전> --repo luminFrost/agent-browser --dir /tmp/agent-browser-sign -p 'Agent-Browser-*-arm64.dmg'
-   node scripts/update-signing.mjs sign /tmp/agent-browser-sign/Agent-Browser-<버전>-arm64.dmg
+   # CI가 그 dmg를 만들 때 실행 기록에 남긴 지문(dmg SHA-256). Release를 올린 그 실행인지 Actions 화면에서도 확인한다
+   RUN_ID=$(gh run list --repo luminFrost/agent-browser --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+   CI_SHA=$(gh run view "$RUN_ID" --repo luminFrost/agent-browser --log | grep -oE 'dmg SHA-256: [0-9a-f]{64}' | head -1 | cut -d' ' -f3)
+   node scripts/update-signing.mjs sign /tmp/agent-browser-sign/Agent-Browser-<버전>-arm64.dmg --sha256 "$CI_SHA"
    gh release upload v<버전> --repo luminFrost/agent-browser /tmp/agent-browser-sign/Agent-Browser-<버전>-arm64.dmg.sig --clobber
    ```
+   - 서명 명령은 받은 dmg의 지문이 CI 실행 기록의 지문과 다르면 서명하지 않고 멈춘다(CI가 올린 뒤 서명 전에 dmg가 바뀐 경우). 그때는 서명하지 말고 Release와 Actions 기록을 살펴본다.
    - 비밀 키는 `~/.config/agent-browser/update-signing-key.pem`(권한 0600)에만 둔다. 저장소·GitHub·CI 비밀값에 올리지 않는다. 이 키가 없으면 서명할 수 없고, 잃으면 이미 깐 앱은 새 키를 넣은 버전을 손으로 다시 깔아야 한다(2-가). 백업은 사람이 안전한 곳에 한다.
    - 처음 한 번만: `node scripts/update-signing.mjs keygen`으로 키를 만들고, 출력된 공개 키를 `src/browser/updateSignature.ts`의 `UPDATE_PUBLIC_KEY_PEM`에 넣어 main에 합친다. 이미 키가 있으면 `keygen`은 덮어쓰지 않고 멈춘다. 공개 키를 다시 보려면 `node scripts/update-signing.mjs pubkey`.
 

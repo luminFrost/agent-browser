@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // 업데이트 dmg 서명(작업 20261202-hardening, ADR-0013). 릴리스하는 Mac에서만 쓴다. 비밀 키는 저장소·GitHub에 두지 않는다.
 //   node scripts/update-signing.mjs keygen [--key <경로>]   한 번만: 비밀 키(0600)를 만들고 공개 키를 출력한다
-//   node scripts/update-signing.mjs sign <dmg> [--key <경로>] <dmg>.sig(버전 + dmg SHA-256 글에 대한 ed25519 서명, base64)를 쓴다.
+//   node scripts/update-signing.mjs sign <dmg> --sha256 <CI 지문> [--key <경로>]
+//       받은 dmg의 SHA-256이 CI 실행 기록의 지문(dmg SHA-256)과 같을 때만 <dmg>.sig(버전 + dmg SHA-256 글에 대한 ed25519 서명, base64)를 쓴다.
 //                                                       버전은 dmg 이름(Agent-Browser-<버전>-arm64.dmg)에서 읽는다
 //   node scripts/update-signing.mjs pubkey [--key <경로>]    비밀 키에서 공개 키를 다시 출력한다
 // 앱은 src/browser/updateSignature.ts의 공개 키로 확인한다.
@@ -23,6 +24,9 @@ const args = process.argv.slice(2);
 const command = args[0];
 const keyAt = args.indexOf('--key');
 const keyPath = keyAt >= 0 ? args[keyAt + 1] : DEFAULT_KEY;
+const shaAt = args.indexOf('--sha256');
+/** CI가 실행 기록에 남긴 dmg 지문(서명 전 바꿔치기 막기, ADR-0013) */
+const expectedSha256 = shaAt >= 0 ? (args[shaAt + 1] ?? '').trim().toLowerCase() : undefined;
 if (!keyPath) fail('--key 뒤에 경로가 없다');
 
 const readPrivateKey = () => {
@@ -43,13 +47,15 @@ if (command === 'keygen') {
   process.stdout.write(publicPem(privateKey));
 } else if (command === 'sign') {
   const dmg = args[1];
-  if (!dmg || dmg === '--key' || !existsSync(dmg)) fail(`서명할 dmg가 없다: ${dmg ?? '(없음)'}`);
+  if (!dmg || dmg.startsWith('--') || !existsSync(dmg)) fail(`서명할 dmg가 없다: ${dmg ?? '(없음)'}`);
+  if (!expectedSha256 || !/^[0-9a-f]{64}$/.test(expectedSha256)) fail('--sha256 <CI 실행 기록의 dmg SHA-256>이 필요하다(docs/setup.md Release 4)');
   const version = DMG_NAME.exec(dmg)?.[1];
   if (!version) fail(`dmg 이름에서 버전을 읽지 못했다(Agent-Browser-<버전>-arm64.dmg여야 한다): ${dmg}`);
   const key = readPrivateKey();
   const hash = createHash('sha256');
   await pipeline(createReadStream(dmg), hash);
   const sha256 = hash.digest('hex');
+  if (sha256 !== expectedSha256) fail(`지문이 다르다: 받은 dmg ${sha256}, CI ${expectedSha256}. 서명하지 않는다(dmg가 바뀌었을 수 있다)`);
   const signature = sign(null, signedMessage(version, sha256), key).toString('base64');
   writeFileSync(`${dmg}.sig`, `${signature}\n`);
   console.log(`서명: ${dmg}.sig (버전 ${version}, SHA-256 ${sha256})`);

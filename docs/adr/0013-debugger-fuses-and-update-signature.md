@@ -21,6 +21,7 @@
    - 서명 대상은 `agent-browser-update\nversion=<버전>\nsha256=<dmg SHA-256 hex>\n` 글이고, ed25519로 서명해 base64로 쓴다. 파일 이름은 `<dmg 이름>.sig`이다. 버전을 묶어, 옛 버전에 정상 서명한 dmg를 새 버전 이름으로 다시 올려도 통과하지 못한다(되돌리기 공격, 자체 코드 리뷰 지적).
    - 비밀 키는 릴리스하는 Mac의 `~/.config/agent-browser/update-signing-key.pem`(0600)에만 둔다. 공개 키는 `src/browser/updateSignature.ts`에 넣는다.
    - CI가 Release를 올린 뒤 사람이 이 Mac에서 `scripts/update-signing.mjs sign`으로 `.sig`를 만들어 올린다(`docs/setup.md`).
+   - 서명 전 바꿔치기 막기(사람 결정 2026-12-02): CI가 dmg 지문(`dmg SHA-256: …`)을 실행 기록과 요약에 남긴다. 서명 명령은 `--sha256 <그 지문>`이 없거나 받은 dmg와 다르면 서명하지 않는다. 계정으로 워크플로까지 고쳐 지문을 가짜로 만드는 것은 알려진 한계다(커밋 흔적이 남는다).
    - 앱은 서명 파일이 없으면 dmg를 받지 않고, 서명이 맞지 않으면 받은 dmg를 지운다. 둘 다 설치 스크립트를 띄우지 않고 앱을 끄지 않는다. 이유는 한국어로 패널에 보인다.
    - 서명을 dmg 전체가 아니라 해시를 적은 글에 하는 이유: Node의 ed25519는 스트림 서명을 받지 않는다. dmg(약 120MB)를 메모리에 다 올리지 않으려고 해시를 스트림으로 구한다.
    - 공개 키를 바꾸는 환경 변수 `AGENT_BROWSER_UPDATE_PUBLIC_KEY`는 개발 실행(`!app.isPackaged`, 시험)만 읽는다.
