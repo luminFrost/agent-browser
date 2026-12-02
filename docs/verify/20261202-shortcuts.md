@@ -1,6 +1,28 @@
 # 검증 보고: 20261202-shortcuts (단축키 정리)
 정본: docs/spec-shortcuts.md · 규모 M · 검증 강도 보통
 
+**결론: 모두 PASS(판정 커밋 2f00681, 검증 2회차).**
+
+**사람이 할 일:**
+- `/aif:deliver`로 전달(PR)한다.
+- 병합 뒤 아래 "사람 확인"을 묶은 앱에서 해 본다.
+
+| 기준 | 판정 | 증거 |
+|---|---|---|
+| K1 녹화 키 옮김 | PASS | 단위 `appMenu.test.ts`(⌥⇧⌘R, ⇧⌘R=hard-reload, 겹침 없음). E2E K1: 다시 받은 요청에 `cache-control: no-cache`가 붙고, 녹화 메뉴는 "녹화 시작" 그대로 |
+| K2 로딩 멈추기 | PASS | E2E K2 세 길(버튼·⌘.·페이지 Esc). 주소창 Enter 뒤 UI 포커스에서 Esc(전제: UI 포커스 단언). 경계: 로딩이 끝난 페이지는 Esc를 받음 |
+| K3 주소창 Esc | PASS | E2E K3. 읽기 전용 상태의 E2E는 없고 코드 읽기로 확인 |
+| K4 탭 이동 키 | PASS | 단위(단축키 값·동작) + E2E K4(탭이 실제로 오감). 숨은 항목은 macOS에서 동작(`acceleratorWorksWhenHidden` 기본값) |
+| K5 ⌘P 인쇄 | PASS(실제 인쇄 창은 사람 확인) | E2E K5 진단 `['human','session']`. 단위: 인쇄 취소는 실패로 알리지 않음 |
+| K6 ⌃⌘F | PASS(실제 전환은 사람 확인) | 단위(togglefullscreen, Ctrl+Cmd+F) |
+| K7 종료 전 확인 | PASS(실제 확인 창은 사람 확인) | E2E K7. 세션 있음: 메뉴·창 닫기에서 묻는 횟수 +1, 취소하면 남고 끄기면 꺼짐. 세션 없음·런처 종료·SIGTERM·SIGINT·SIGHUP는 묻지 않음. 단위 QuitGuard(30초 유효) |
+| K8 풍선 도움말 | PASS | E2E K8 + K2(멈추기 Esc) |
+| `npm run lint` | 0 | 2f00681 |
+| `npm test` | 단위 413/413, E2E 185/186 | 실패 1건은 follow F1·F2(전부터 흔들림). 녹화 단위 FileHandle 오류(전부터 있음, 후속)로 종료 코드 1 |
+| `npm run test:dist` | 20/20 | 2f00681 |
+
+- 검증 1회차 FAIL(62fa780): 주소창에서 Enter로 연 페이지는 Esc로 로딩을 멈출 수 없었다(포커스가 사람 창 화면에 남음). 시험을 먼저 쓰고 고쳤다(2f00681).
+
 ## 수행 쪽 기록 (검증자 판정이 아니다)
 ### 자체 검사 1·2: /code-review 2회
 - 1회차 중요 2건을 고쳤다(시험 먼저).
