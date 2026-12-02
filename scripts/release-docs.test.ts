@@ -146,13 +146,19 @@ describe('업데이트 서명 절차 (H6)', () => {
     expect(section).toContain('dmg SHA-256');
   });
 
-  it('같은 버전으로 CI를 다시 돌리면 워크플로가 옛 서명 파일을 지운다(새 dmg와 옛 서명이 섞여 모든 업데이트가 실패하지 않게)', () => {
-    const upload = workflow.slice(workflow.indexOf('gh release upload'));
-    const del = workflow.indexOf('gh release delete-asset');
-    expect(del).toBeGreaterThan(0);
-    expect(del).toBeLessThan(workflow.indexOf('gh release upload'));
-    expect(workflow).toMatch(/gh release delete-asset "v\$VERSION" "Agent-Browser-\$VERSION-arm64\.dmg\.sig"/);
-    expect(upload).toBeTruthy();
+  it('이미 Release가 있는 버전이면 CI가 묶기 전에 멈추고 올리지 않는다(새 dmg와 옛 서명이 섞이거나 지문 실행이 헷갈리지 않게, 사람 결정 2026-12-02)', () => {
+    const check = workflow.indexOf('gh release view "v$VERSION"');
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThan(workflow.indexOf('npm run dist')); // 묶기 전에 본다
+    expect(workflow.slice(check, check + 400)).toMatch(/exit 1/);
+    // gh는 토큰이 없으면 실패하고, 그러면 "Release 없음"으로 잘못 읽힌다. 그 단계에 토큰이 있어야 한다
+    const step = workflow.slice(workflow.lastIndexOf('- name:', check), check);
+    expect(step).toContain('GH_TOKEN: ${{ github.token }}');
+    expect(workflow).not.toContain('--clobber');
+    expect(workflow).not.toContain('gh release upload');
+    expect(workflow).not.toContain('delete-asset');
+    expect(section).toMatch(/같은 버전으로 다시 올리지 않는다/);
+    expect(section).not.toMatch(/같은 버전으로 다시 실행하면 그 Release의 파일을 바꿔 올린다/);
   });
 
   it('서명을 덧붙이기 전에는 앱이 그 업데이트를 알리지도 설치하지도 않는다는 안내가 있다', () => {
