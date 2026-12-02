@@ -12,7 +12,8 @@
 
 ## 개선 과제 (추후 "개선한다 / 지금대로 둔다" 결정)
 2026-12-02 브라우저 점검(`docs/audit/20261202-browser-audit.md`, Chrome·Safari·Electron 공식 문서 대조와 앱 시험)에서 나온 것입니다.
-- 보안(작업 20261202-hardening에서 뺀 것, `docs/spec-hardening.md` K1~K5):
+- 보안(작업 20261202-hardening에서 뺀 것, `docs/spec-hardening.md` K1~K6):
+  - K6 쿠키 암호화: 키체인 암호 창 때문에 이번에 뺐다. 자체 서명 인증서로 창이 안 뜨는지 시험하는 것부터 한다(다음 작업 1순위)
   - K1 처음 설치 때 서명 확인
   - K2 `runAsNode` 퓨즈 끄기
   - K3 Apple 정식 서명·공증
