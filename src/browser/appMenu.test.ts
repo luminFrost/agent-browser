@@ -247,6 +247,18 @@ describe('앱 메뉴 단축키 정리', () => {
       expect(accels.filter((a, i) => accels.indexOf(a) !== i), '겹치는 단축키').toEqual([]);
     });
   }
+  for (const [platform, top] of [['darwin', 'Agent Browser'], ['linux', '파일']] as const) {
+    it(`${platform}: 종료는 Electron 기본 역할이 아니라 묻기를 거치는 quit 동작이다(⌘Q, K7)`, () => {
+      const ran: unknown[] = [];
+      const menu = appMenuTemplate(platform, 'Agent Browser', { current: 'system', pick: () => undefined }, { check: () => undefined }, { run: (a) => { ran.push(a); } }, NO_BOOKMARKS);
+      const items = menu.find((m) => m.label === top)?.submenu as It[];
+      expect(items.some((i) => i.role === 'quit')).toBe(false);
+      const quit = items.find((i) => i.id === 'quit');
+      expect(quit?.accelerator).toBe('CmdOrCtrl+Q');
+      quit?.click?.();
+      expect(ran).toEqual(['quit']);
+    });
+  }
   it('darwin: 보기 메뉴에 창 전체 화면(togglefullscreen, ⌃⌘F)이 있다 (K6)', () => {
     const menu = appMenuTemplate('darwin', 'Agent Browser', { current: 'system', pick: () => undefined }, { check: () => undefined }, { run: () => undefined }, NO_BOOKMARKS);
     const view = menu.find((m) => m.label === '보기')?.submenu as It[];

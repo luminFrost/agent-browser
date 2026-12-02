@@ -165,6 +165,18 @@ test('K7: 세션이 없으면 묻지 않고, 런처 종료(Claude Code 쪽 끄�
   app = undefined;
 });
 
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+  test(`K7: 브라우저가 종료 신호(${signal}, 터미널 Ctrl+C·닫기)를 받으면 세션이 있어도 묻지 않고 꺼진다`, async () => {
+    process.env.AGENT_BROWSER_TEST_QUIT_ANSWER = 'cancel'; // 물으면 취소되어 꺼지지 않는다
+    app = await launch();
+    await createSession(app);
+    const exited = app.exited;
+    process.kill(app.browserPid, signal);
+    await exitsWithin(exited, `${signal}에 꺼지지 않음`);
+    app = undefined;
+  });
+}
+
 test('K8: 뒤로·앞으로·새로고침·새 탭 버튼 풍선 도움말에 단축키가 있다', async () => {
   app = await launch();
   const titles = await ui<Record<string, string>>(`Object.fromEntries(['back', 'forward', 'reload', 'new-tab'].map((id) => [id, document.getElementById(id).title]))`);

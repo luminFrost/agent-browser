@@ -1,4 +1,5 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, nativeTheme, webContents, type MenuItemConstructorOptions, type WebContentsView } from 'electron';
+import { printFailed } from './quitGuard';
 import { pathToFileURL } from 'node:url';
 import { isHumanUiUrl } from './humanUiGuard';
 import { join } from 'node:path';
@@ -413,7 +414,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     printed.push(viewing === null ? 'human' : 'session');
     // 시험은 macOS 인쇄 창을 띄우지 않는다(창이 시험을 멈춘다). 묶은 앱은 이 값을 읽지 않는다
     if (!app.isPackaged && process.env.AGENT_BROWSER_TEST_PRINT === 'record') return;
-    view.webContents.print({}, (ok, reason) => { if (!ok && reason !== 'cancelled') toast('인쇄하지 못했습니다'); });
+    view.webContents.print({}, (ok, reason) => { if (printFailed(ok, reason)) toast('인쇄하지 못했습니다'); });
   };
   /** 시험용: 지금 보이는 내 탭에 키 하나를 사람 입력 길(sendInputEvent)로 넣는다(K2) */
   const humanKey = (key: string) => {

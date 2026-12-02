@@ -127,7 +127,7 @@ const rebuildMenu = () => {
     { run: (a) => (a === 'toggleBookmark' ? void toggleBookmark() : a === 'newBookmarkFolder' ? human?.promptBookmarkName({ mode: 'newFolder' })
       : a === 'importBookmarksFile' ? void importBookmarksFile()
       : a === 'exportBookmarksFile' ? void exportBookmarksFile()
-      : a === 'record' ? toggleRecording() : human?.runTab(a)) },
+      : a === 'record' ? toggleRecording() : a === 'quit' ? requestHumanQuit() : human?.runTab(a)) },
     { nodes: bookmarks, open: (id) => openBookmark(id, false) },
     recording?.active ?? false,
   )));
@@ -340,7 +340,7 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       return { type: 'done' };
     case 'humanQuit':
       // 답을 먼저 보낸 뒤 끈다(끄기를 고르면 이 연결이 닫힌다)
-      setImmediate(() => { if (m.via === 'menu') app.quit(); else human?.win.close(); });
+      setImmediate(() => { if (m.via === 'menu') Menu.getApplicationMenu()?.getMenuItemById('quit')?.click(); else human?.win.close(); });
       return { type: 'done' };
     case 'printState':
       return { type: 'printState', printed: human?.printed() ?? [] };
@@ -480,10 +480,8 @@ process.on('message', (m: LauncherToBrowser) => {
 });
 // 런처가 죽으면 같이 끝난다. 에이전트가 붙을 길이 없는 브라우저를 남기지 않는다.
 // 준비 전에는 app.quit()이 듣지 않아(카드 20261122-start-signal) 바로 끝낸다
-// 런처 연결이 끊기면(런처가 죽음) 묻지 않고 끈다. 조종하는 쪽 없는 브라우저를 남기지 않는다(K7)
-process.on('disconnect', () => { quitGuard.approve(); if (app.isReady()) app.quit(); else app.exit(0); });
-// 종료 신호(kill 등)도 사람이 끄는 길이 아니다. 묻지 않고 정상 종료한다(K7)
-process.on('SIGTERM', () => { quitGuard.approve(); if (app.isReady()) app.quit(); else app.exit(0); });
+// 런처 연결이 끊기면(런처가 죽음) 끈다. app.quit은 before-quit을 지나므로 묻지 않는다(K7)
+process.on('disconnect', () => (app.isReady() ? app.quit() : app.exit(0)));
 
 // 사람 창을 닫으면 앱을 끝낸다. 지켜보기·관문이 사람 창에 있으므로 사람 창 없이 에이전트만 돌게 두지 않는다.
 app.on('window-all-closed', () => app.quit());
@@ -497,7 +495,7 @@ let recordingQuit: 'none' | 'waiting' | 'ready' = 'none';
 const systemEnding = new SystemEnding(SYSTEM_ENDING_WINDOW_MS);
 /**
  * 종료 전 확인(작업 20261202-shortcuts K7): 사람이 ⌘Q·메뉴 종료·창 닫기로 끌 때 에이전트 세션이 있거나 녹화 중이면 묻는다.
- * 런처 종료·연결 끊김(Claude Code 쪽 끄기), 종료 신호, 앱 안 업데이트, OS 종료·로그아웃에는 묻지 않는다(quitGuard.approve)
+ * 앱 종료 단계(before-quit)까지 온 종료는 묻지 않는다: 종료 신호, OS 종료·로그아웃, 런처 종료·연결 끊김, 앱 안 업데이트, Dock의 종료
  */
 const quitPrompts = { count: 0, text: '' };
 const confirmHumanQuit = (): boolean => {
@@ -517,10 +515,12 @@ const confirmHumanQuit = (): boolean => {
   return choice === 0;
 };
 const quitGuard = new QuitGuard(() => agents.size > 0 || (recording?.active ?? false), confirmHumanQuit);
+/** 사람이 메뉴 종료·⌘Q로 끈다: 필요하면 묻고, 끄기로 했으면 끈다(K7) */
+const requestHumanQuit = () => { if (quitGuard.mayQuit()) { quitGuard.approve(); app.quit(); } };
 app.on('before-quit', (e) => {
-  // OS 종료·로그아웃은 묻지 않는다(묻는 창이 로그아웃을 막는다). 이어지는 창 닫기에서도 묻지 않게 정해 둔다
-  if (systemEnding.active(Date.now())) quitGuard.approve();
-  if (!quitGuard.mayQuit()) { e.preventDefault(); return; }
+  // 여기까지 온 종료는 이미 정해졌다(사람이 메뉴에서 골랐거나, 종료 신호·로그아웃·런처 종료·업데이트처럼 사람이 아닌 길).
+  // Electron이 종료 신호·로그아웃을 이 길로 보내 구별할 수 없으므로 여기서는 묻지 않고, 이어지는 창 닫기에서도 묻지 않게 정해 둔다(K7)
+  quitGuard.approve();
   const ending = systemEnding.consume(Date.now());
   const action = quitAction({ recording: recording?.active ?? false, state: recordingQuit, systemEnding: ending });
   if (action === 'allow') {

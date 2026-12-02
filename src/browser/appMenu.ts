@@ -16,7 +16,7 @@ export interface UpdateMenu { check(): void }
 export type TabAction = 'newTab' | 'reopenTab' | 'duplicateTab' | 'closeTab' | 'focusAddress' | 'reload' | 'back' | 'forward'
   | 'nextTab' | 'prevTab' | 'toggleBookmark' | 'importBookmarksFile' | 'exportBookmarksFile' | 'newBookmarkFolder' | 'devtools'
   | 'find' | 'findNext' | 'findPrev' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'capture' | 'record'
-  | 'hardReload' | 'stop' | 'print' | { selectTab: number | 'last' };
+  | 'hardReload' | 'stop' | 'print' | 'quit' | { selectTab: number | 'last' };
 /** 메뉴의 탭 동작을 부를 곳(사람 창) */
 export interface TabMenu { run(action: TabAction): void }
 /** 메뉴 "북마크" 아래 목록과 고를 때 부를 곳(카드 20261125-bookmarks) */
@@ -131,6 +131,8 @@ export function appMenuTemplate(
   // 창 닫기는 ⇧⌘W(⌘W는 탭 닫기)
   const closeWindow: MenuItemConstructorOptions = { role: 'close', label: '창 닫기', accelerator: 'CmdOrCtrl+Shift+W' };
   const checkUpdate: MenuItemConstructorOptions = { id: UPDATE_CHECK_MENU_ID, label: '업데이트 확인…', click: () => update.check() };
+  // 종료: Electron 기본 역할(role 'quit') 대신 묻기를 거치는 동작(작업 20261202-shortcuts K7). 종료 신호·로그아웃도 기본 역할과 같은 길로 와서 구별할 수 없기 때문이다
+  const quitItem: MenuItemConstructorOptions = { id: 'quit', label: `${appName} 종료`, accelerator: 'CmdOrCtrl+Q', click: () => tabs.run('quit') };
   const edit: MenuItemConstructorOptions = {
     label: '편집',
     submenu: [
@@ -179,7 +181,7 @@ export function appMenuTemplate(
       submenu: [...(view.submenu as MenuItemConstructorOptions[]), { type: 'separator' }, { role: 'togglefullscreen', label: '전체 화면', accelerator: 'Ctrl+Cmd+F' }],
     };
     return [
-      { label: appName, submenu: [{ role: 'about' }, checkUpdate, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
+      { label: appName, submenu: [{ role: 'about' }, checkUpdate, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, quitItem] },
       { label: '파일', submenu: tabFile },
       edit,
       viewMac,
@@ -189,7 +191,7 @@ export function appMenuTemplate(
     ];
   }
   return [
-    { label: '파일', submenu: [...tabFile, { type: 'separator' }, checkUpdate, { type: 'separator' }, { role: 'quit' }] },
+    { label: '파일', submenu: [...tabFile, { type: 'separator' }, checkUpdate, { type: 'separator' }, quitItem] },
     edit,
     view,
     bookmarkMenu,
