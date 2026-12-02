@@ -336,7 +336,7 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       return { type: 'done' };
     }
     case 'humanKey':
-      human?.humanKey(m.key);
+      human?.humanKey(m.key, m.target);
       return { type: 'done' };
     case 'humanQuit':
       // 답을 먼저 보낸 뒤 끈다(끄기를 고르면 이 연결이 닫힌다)

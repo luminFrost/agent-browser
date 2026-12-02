@@ -82,7 +82,7 @@ export interface HumanWindow {
   /** 인쇄를 부른 탭 종류(시험·진단용, 작업 20261202-shortcuts K5) */
   printed(): ('human' | 'session')[];
   /** 시험용: 보이는 내 탭에 키 하나를 사람 입력 길로 넣는다(K2) */
-  humanKey(key: string): void;
+  humanKey(key: string, target: 'tab' | 'ui'): void;
   /** 패널에 잠시 알림을 보인다(북마크 파일 결과) */
   toast(text: string): void;
   /** 패널 맨 위 업데이트 줄(카드 20261123-update-notice) */
@@ -416,11 +416,11 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     if (!app.isPackaged && process.env.AGENT_BROWSER_TEST_PRINT === 'record') return;
     view.webContents.print({}, (ok, reason) => { if (printFailed(ok, reason)) toast('인쇄하지 못했습니다'); });
   };
-  /** 시험용: 지금 보이는 내 탭에 키 하나를 사람 입력 길(sendInputEvent)로 넣는다(K2) */
-  const humanKey = (key: string) => {
-    const c = viewing === null ? currentShownView()?.webContents : undefined;
+  /** 시험용: 키 하나를 사람 입력 길(sendInputEvent)로 넣는다(K2). tab: 보이는 내 탭에 포커스를 두고, ui: 지금 포커스 그대로 사람 창 화면에 */
+  const humanKey = (key: string, target: 'tab' | 'ui') => {
+    const c = target === 'ui' ? win.webContents : viewing === null ? currentShownView()?.webContents : undefined;
     if (!c) return;
-    c.focus(); // 사람이 그 탭을 보고 누른 것과 같게 키보드 포커스를 둔다
+    if (target === 'tab') c.focus(); // 사람이 그 탭을 눌러 포커스를 둔 것과 같다
     c.sendInputEvent({ type: 'keyDown', keyCode: key });
     c.sendInputEvent({ type: 'keyUp', keyCode: key });
   };

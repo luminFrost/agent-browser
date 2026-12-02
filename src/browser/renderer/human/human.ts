@@ -50,10 +50,16 @@ interface Window {
   // 로딩 중이면 같은 버튼이 멈추기(✕, Esc)다(작업 20261202-shortcuts K2)
   let activeLoading = false;
   reload.addEventListener('click', () => api.command(activeLoading ? { cmd: 'stop' } : { cmd: 'reload' }));
-  // 주소창 Esc: 쓰던 글을 지금 탭 주소로 되돌리고 페이지로 돌아간다(Safari와 같다, K3)
+  // 주소창에서 Enter로 연 뒤처럼 키보드 포커스가 이 화면에 있을 때도 로딩 중 Esc는 멈춘다(K2, 검증 1회차).
+  // 주소창·찾기·이름 칸이 Esc를 먼저 쓰면(preventDefault) 그 칸의 동작만 한다. 한글 조합 중 Esc는 건드리지 않는다
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || !activeLoading) return;
+    api.command({ cmd: 'stop' });
+  });
+  // 주소창 Esc: 쓰던 글을 지금 탭 주소로 되돌린다(Safari와 같다, K3)
   let shownAddress = '';
   address.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' || e.isComposing) return; // 한글 조합 취소의 Esc는 쓰던 글을 지우지 않는다
     e.preventDefault();
     address.value = shownAddress;
     address.blur();

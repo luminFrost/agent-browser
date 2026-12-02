@@ -44,7 +44,7 @@ export type LauncherCommand =
   /** 앱 메뉴 항목의 지금 이름(시험·진단용, 작업 20261201-recording: 녹화 시작/녹화 중지) */
   | { type: 'menuItem'; id: string }
   /** 시험용: 보이는 내 탭에 키 하나를 사람 입력 길(sendInputEvent)로 넣는다(작업 20261202-shortcuts K2) */
-  | { type: 'humanKey'; key: string }
+  | { type: 'humanKey'; key: string; target: 'tab' | 'ui' }
   /** 시험용: 사람이 끄는 길을 흉내 낸다. menu는 ⌘Q·메뉴 종료(app.quit), window는 창 닫기(K7) */
   | { type: 'humanQuit'; via: 'menu' | 'window' }
   /** 인쇄를 부른 탭 종류(시험·진단용, K5) */

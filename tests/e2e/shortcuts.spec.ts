@@ -72,10 +72,19 @@ test('K2: 로딩 중에는 새로고침 버튼이 멈추기(✕)가 되고, 누�
     expect(await reloadButton()).toEqual({ text: '✕', title: '멈추기 (Esc)' }); // 전제: 로딩 중 버튼
     if (how === 'button') await ui(`document.querySelector('#reload').click()`);
     if (how === 'menu') await menu('stop');
-    if (how === 'escape') await app.request({ type: 'humanKey', key: 'Escape' }, 'done');
+    if (how === 'escape') await app.request({ type: 'humanKey', key: 'Escape', target: 'tab' }, 'done');
     await waitFor(async () => !(await loading()), `멈춤(${how})`, 5000);
     expect(await reloadButton()).toEqual({ text: '↻', title: '새로고침 (⌘R)' });
   }
+});
+
+test('K2: 주소창에서 Enter로 연 페이지는(포커스가 사람 창 화면에 남음) Esc로 로딩이 멈춘다 (검증 1회차)', async () => {
+  app = await launch({ hidden: false });
+  await go('/slow'); // 주소창 submit: 포커스는 사람 창 화면(UI)에 남는다
+  await waitFor(async () => (await loading()) || undefined, '로딩 중');
+  expect(await ui<boolean>('document.hasFocus()')).toBe(true); // 전제: 키보드 포커스가 페이지가 아니라 UI에 있다
+  await app.request({ type: 'humanKey', key: 'Escape', target: 'ui' }, 'done');
+  await waitFor(async () => !(await loading()), 'UI 포커스에서 Esc로 멈춤', 5000);
 });
 
 test('K2 경계: 로딩이 끝난 페이지의 Esc는 페이지에 그대로 간다', async () => {
@@ -84,7 +93,7 @@ test('K2 경계: 로딩이 끝난 페이지의 Esc는 페이지에 그대로 간
   await go('/done');
   const t = await waitFor(async () => (await targets(app!)).find((x) => x.url === `${base}/done`), '페이지');
   await waitFor(async () => !(await loading()), '로딩 끝');
-  await app.request({ type: 'humanKey', key: 'Escape' }, 'done');
+  await app.request({ type: 'humanKey', key: 'Escape', target: 'tab' }, 'done');
   await waitFor(async () => (await evaluate<string[]>(app!, t.targetId, 'window.keys')).includes('Escape'), '페이지가 Esc를 받음');
 });
 
