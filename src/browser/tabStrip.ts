@@ -45,6 +45,8 @@ export interface TabStripOptions {
   keepPainting?: boolean;
   /** 탭 배치가 바뀐 뒤(사람 창이 탭의 위아래 순서와 비켜 둔 탭의 자리를 다시 정한다) */
   onLayout?(): void;
+  /** 로딩 중인 탭에 사람이 Esc를 누르면 로딩을 멈춘다(사람 탭, 작업 20261202-shortcuts K2). 로딩이 끝났으면 Esc는 페이지에 그대로 간다 */
+  escapeStopsLoading?: boolean;
   /** 창 크기가 바뀌면 스스로 다시 놓는다(기본 true). false면 창 주인이 relayout을 부른다 */
   followResize?: boolean;
   /** 탭이 키보드 포커스를 받았다(창 주인이 보이지 않는 탭에서 포커스를 되찾는다) */
@@ -243,6 +245,15 @@ export class TabStrip {
 
   back(): void { this.active()?.view.webContents.navigationHistory.goBack(); }
   forward(): void { this.active()?.view.webContents.navigationHistory.goForward(); }
+  /** 캐시를 무시하고 다시 불러온다(⇧⌘R, 작업 20261202-shortcuts K1) */
+  hardReload(): void {
+    const tab = this.active();
+    if (!tab) return;
+    if (tab.failedUrl && this.isErrorPage(tab)) this.navigate(tab.failedUrl);
+    else tab.view.webContents.reloadIgnoringCache();
+  }
+  /** 로딩을 멈춘다(K2) */
+  stop(): void { this.active()?.view.webContents.stop(); }
   reload(): void {
     const tab = this.active();
     if (!tab) return;
@@ -321,6 +332,10 @@ export class TabStrip {
       },
     }));
     wc.on('focus', () => this.options.onTabFocus?.(tab.view));
+    if (this.options.escapeStopsLoading) {
+      // 막지 않는다(preventDefault 없음): 페이지도 Esc를 받는다. 로딩 중일 때만 멈춘다(Chrome과 같다)
+      wc.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'Escape' && wc.isLoading()) wc.stop(); });
+    }
     const update = () => this.emit();
     wc.on('did-start-loading', update);
     wc.on('did-stop-loading', update);

@@ -42,7 +42,15 @@ export type LauncherCommand =
   /** 찾기 상태(시험·진단용, 카드 20261128-find-zoom): 찾는 중인지, 이번 실행에서 찾기를 한 탭 종류 */
   | { type: 'findState' }
   /** 앱 메뉴 항목의 지금 이름(시험·진단용, 작업 20261201-recording: 녹화 시작/녹화 중지) */
-  | { type: 'menuItem'; id: string };
+  | { type: 'menuItem'; id: string }
+  /** 시험용: 보이는 내 탭에 키 하나를 사람 입력 길(sendInputEvent)로 넣는다(작업 20261202-shortcuts K2) */
+  | { type: 'humanKey'; key: string }
+  /** 시험용: 사람이 끄는 길을 흉내 낸다. menu는 ⌘Q·메뉴 종료(app.quit), window는 창 닫기(K7) */
+  | { type: 'humanQuit'; via: 'menu' | 'window' }
+  /** 인쇄를 부른 탭 종류(시험·진단용, K5) */
+  | { type: 'printState' }
+  /** 종료 전 확인을 띄운 횟수와 마지막 문구(시험·진단용, K7) */
+  | { type: 'quitPrompts' };
 
 export type LauncherToBrowser = LauncherCommand & { rid?: number };
 
@@ -73,6 +81,8 @@ export type BrowserReply =
   | { type: 'clipboard'; text: string }
   | { type: 'clipboardImage'; width: number; height: number }
   | { type: 'menuItem'; label: string; enabled: boolean }
+  | { type: 'printState'; printed: ('human' | 'session')[] }
+  | { type: 'quitPrompts'; count: number; text: string }
   /**
    * active: 찾는 탭이 있는지(닫으면 false), searched: findInPage를 부른 탭이 어느 묶음에 있는지(사람 탭 묶음이면 human,
    * 세션 묶음이면 session, 차례대로 같은 것은 한 번), cleared: 찾던 탭에 stopFindInPage('clearSelection')를 부른 횟수

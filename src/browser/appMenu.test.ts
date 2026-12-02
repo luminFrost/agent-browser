@@ -196,24 +196,62 @@ describe('앱 메뉴 화면 캡처', () => {
   }
 });
 
-// 작업 20261201-recording R6: 보기 > 녹화 시작/녹화 중지(⇧⌘R). 녹화 중이면 "녹화 중지"뿐이다. 다른 항목과 단축키가 겹치지 않는다
+// 작업 20261201-recording R6: 보기 > 녹화 시작/녹화 중지(⌥⇧⌘R, 작업 20261202-shortcuts에서 ⇧⌘R에서 옮김). 녹화 중이면 "녹화 중지"뿐이다. 다른 항목과 단축키가 겹치지 않는다
 describe('앱 메뉴 보기 > 녹화', () => {
   for (const platform of ['darwin', 'linux'] as const) {
-    it(`${platform}: 녹화 중이 아니면 "녹화 시작", 녹화 중이면 "녹화 중지". 둘 다 ⇧⌘R로 record 동작을 부르고 그 단축키는 이 항목 하나뿐이다`, () => {
+    it(`${platform}: 녹화 중이 아니면 "녹화 시작", 녹화 중이면 "녹화 중지". 둘 다 ⌥⇧⌘R로 record 동작을 부르고 그 단축키는 이 항목 하나뿐이다`, () => {
       type It = { id?: string; label?: string; accelerator?: string; click?: () => void; submenu?: unknown };
       for (const [recording, label] of [[false, '녹화 시작'], [true, '녹화 중지']] as const) {
         const ran: unknown[] = [];
         const menu = appMenuTemplate(platform, 'Agent Browser', { current: 'system', pick: () => undefined }, { check: () => undefined }, { run: (a) => { ran.push(a); } }, NO_BOOKMARKS, recording);
         const items = menu.find((m) => m.label === '보기')?.submenu as It[];
         const record = items.filter((i) => i.id === 'record' || i.label === '녹화 시작' || i.label === '녹화 중지');
-        expect(record.map((i) => [i.id, i.label, i.accelerator]), `녹화 ${recording}`).toEqual([['record', label, 'CmdOrCtrl+Shift+R']]);
+        expect(record.map((i) => [i.id, i.label, i.accelerator]), `녹화 ${recording}`).toEqual([['record', label, 'Alt+Shift+CmdOrCtrl+R']]);
         record[0].click?.();
         expect(ran).toEqual(['record']);
         const all: It[] = [];
         const walk = (list: It[]) => { for (const i of list) { all.push(i); if (Array.isArray(i.submenu)) walk(i.submenu as It[]); } };
         walk(menu as It[]);
-        expect(all.filter((i) => i.accelerator === 'CmdOrCtrl+Shift+R').map((i) => i.id)).toEqual(['record']);
+        expect(all.filter((i) => i.accelerator === 'Alt+Shift+CmdOrCtrl+R').map((i) => i.id)).toEqual(['record']);
       }
     });
   }
+});
+
+// 작업 20261202-shortcuts K1·K2·K4·K5·K6: Chrome·Safari와 같은 단축키(docs/spec-shortcuts.md)
+describe('앱 메뉴 단축키 정리', () => {
+  type It = { id?: string; label?: string; accelerator?: string; role?: string; visible?: boolean; click?: () => void; submenu?: unknown };
+  const expected: [string, string, string][] = [
+    ['hard-reload', 'CmdOrCtrl+Shift+R', 'hardReload'], // K1: Chrome "캐시 무시 새로고침"
+    ['stop', 'CmdOrCtrl+.', 'stop'], // K2: 로딩 멈추기
+    ['next-tab-arrow', 'Alt+CmdOrCtrl+Right', 'nextTab'], ['prev-tab-arrow', 'Alt+CmdOrCtrl+Left', 'prevTab'], // K4: Chrome
+    ['next-tab-bracket', 'CmdOrCtrl+Shift+]', 'nextTab'], ['prev-tab-bracket', 'CmdOrCtrl+Shift+[', 'prevTab'], // K4: Safari
+    ['print', 'CmdOrCtrl+P', 'print'], // K5
+  ];
+  for (const platform of ['darwin', 'linux'] as const) {
+    it(`${platform}: 새 단축키 항목이 있고 누르면 그 동작을 부르며, 단축키가 메뉴 안에서 겹치지 않는다`, () => {
+      const ran: unknown[] = [];
+      const menu = appMenuTemplate(platform, 'Agent Browser', { current: 'system', pick: () => undefined }, { check: () => undefined }, { run: (a) => { ran.push(a); } }, NO_BOOKMARKS);
+      const all: It[] = [];
+      const walk = (list: It[]) => { for (const i of list) { all.push(i); if (Array.isArray(i.submenu)) walk(i.submenu as It[]); } };
+      walk(menu as It[]);
+      for (const [id, accel, action] of expected) {
+        const item = all.find((i) => i.id === id);
+        expect(item?.accelerator, id).toBe(accel);
+        item?.click?.();
+        expect(ran.at(-1), id).toBe(action);
+      }
+      expect(all.find((i) => i.id === 'print')?.label).toBe('인쇄…');
+      expect(all.find((i) => i.id === 'stop')?.label).toBe('멈추기');
+      const accels = all.map((i) => i.accelerator).filter((a): a is string => typeof a === 'string');
+      expect(accels.filter((a, i) => accels.indexOf(a) !== i), '겹치는 단축키').toEqual([]);
+    });
+  }
+  it('darwin: 보기 메뉴에 창 전체 화면(togglefullscreen, ⌃⌘F)이 있다 (K6)', () => {
+    const menu = appMenuTemplate('darwin', 'Agent Browser', { current: 'system', pick: () => undefined }, { check: () => undefined }, { run: () => undefined }, NO_BOOKMARKS);
+    const view = menu.find((m) => m.label === '보기')?.submenu as It[];
+    const full = view.find((i) => i.role === 'togglefullscreen');
+    expect(full?.accelerator).toBe('Ctrl+Cmd+F');
+    expect(full?.label).toBe('전체 화면');
+  });
 });

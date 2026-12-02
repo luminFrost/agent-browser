@@ -1,4 +1,4 @@
-import { BrowserWindow, clipboard, ClipboardItem, ipcMain, nativeTheme, webContents, type MenuItemConstructorOptions, type WebContentsView } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, nativeTheme, webContents, type MenuItemConstructorOptions, type WebContentsView } from 'electron';
 import { pathToFileURL } from 'node:url';
 import { isHumanUiUrl } from './humanUiGuard';
 import { join } from 'node:path';
@@ -78,6 +78,10 @@ export interface HumanWindow {
   promptBookmarkName(p: { mode: 'newFolder' } | { mode: 'rename'; id: string; title: string }): void;
   /** 주소를 내 탭에 연다(세션을 보는 중이면 내 탭으로 돌아와서). newTab이면 새 탭 */
   openUrl(url: string, newTab: boolean): void;
+  /** 인쇄를 부른 탭 종류(시험·진단용, 작업 20261202-shortcuts K5) */
+  printed(): ('human' | 'session')[];
+  /** 시험용: 보이는 내 탭에 키 하나를 사람 입력 길로 넣는다(K2) */
+  humanKey(key: string): void;
   /** 패널에 잠시 알림을 보인다(북마크 파일 결과) */
   toast(text: string): void;
   /** 패널 맨 위 업데이트 줄(카드 20261123-update-notice) */
@@ -256,6 +260,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     ...CONTENT_AREA,
     onChange: () => { if (viewing === null) { closeFindIfMoved(); sendToolbar(); } },
     onLayout: restack,
+    escapeStopsLoading: true,
     onTabFocus: tabFocused, // 세션을 보는 동안 숨은 사람 탭(window.open 등)도 같다
     onTabCreated: (contents) => {
       contents.on('context-menu', (_e, p) => humanContextMenu(contents, p));
@@ -400,6 +405,24 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     events.saveCapture(png, clipboardOk);
   };
   const capture = () => { captureShown().catch(() => toast('캡처하지 못했습니다')); };
+  /** 인쇄를 부른 탭 종류(시험·진단용, K5) */
+  const printed: ('human' | 'session')[] = [];
+  const printShown = () => {
+    const view = currentShownView();
+    if (!view) return;
+    printed.push(viewing === null ? 'human' : 'session');
+    // 시험은 macOS 인쇄 창을 띄우지 않는다(창이 시험을 멈춘다). 묶은 앱은 이 값을 읽지 않는다
+    if (!app.isPackaged && process.env.AGENT_BROWSER_TEST_PRINT === 'record') return;
+    view.webContents.print({}, (ok, reason) => { if (!ok && reason !== 'cancelled') toast('인쇄하지 못했습니다'); });
+  };
+  /** 시험용: 지금 보이는 내 탭에 키 하나를 사람 입력 길(sendInputEvent)로 넣는다(K2) */
+  const humanKey = (key: string) => {
+    const c = viewing === null ? currentShownView()?.webContents : undefined;
+    if (!c) return;
+    c.focus(); // 사람이 그 탭을 보고 누른 것과 같게 키보드 포커스를 둔다
+    c.sendInputEvent({ type: 'keyDown', keyCode: key });
+    c.sendInputEvent({ type: 'keyUp', keyCode: key });
+  };
   /** 탭 안 좌표 → 창 안 좌표(보이는 탭 자리 기준) */
   const toWindow = (x: number, y: number) => {
     const b = currentShownView()?.getBounds() ?? { x: 0, y: CONTENT_AREA.topInset };
@@ -499,6 +522,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       case 'back': return tabs.back();
       case 'forward': return tabs.forward();
       case 'reload': return tabs.reload();
+      case 'stop': return tabs.stop();
       case 'newTab': return runTab('newTab'); // 새 탭이면 주소창에 커서(⌘T와 같다)
       case 'activate': return tabs.activate(c.id);
       case 'close': return tabs.close(c.id);
@@ -546,6 +570,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     if (a === 'devtools') return toggleDevTools();
     // 화면 캡처도 보는 세션의 탭에 한다(찍기만 하고 페이지를 바꾸지 않는다, 작업 20261201-capture C2)
     if (a === 'capture') return capture();
+    // 인쇄도 보이는 탭에(내 탭 또는 보는 세션 탭). 인쇄 창만 열고 페이지를 바꾸지 않는다(작업 20261202-shortcuts K5)
+    if (a === 'print') return printShown();
     // 찾기·확대는 내 탭에만(D-7). 아래 읽기 전용 검사와 같이 세션을 보는 중이면 하지 않는다
     if (viewing === null) {
       if (a === 'find') return openFind();
@@ -559,6 +585,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       case 'duplicateTab': return void tabs.duplicate();
       case 'closeTab': { const id = tabs.state().activeId; return id === null ? undefined : tabs.close(id); }
       case 'reload': return tabs.reload();
+      case 'hardReload': return tabs.hardReload();
+      case 'stop': return tabs.stop();
       case 'back': return tabs.back();
       case 'forward': return tabs.forward();
       case 'nextTab': return tabs.activateRelative(1);
@@ -622,6 +650,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     showBookmarks,
     activePage,
     openUrl,
+    printed: () => [...printed],
+    humanKey,
     toast,
     promptBookmarkName,
     addSession: (sessionId, strip) => {

@@ -292,6 +292,8 @@ const setTheme = (mode: ThemeMode) => {
 const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> => {
   switch (m.type) {
     case 'quit':
+      // 런처가 끈다(Claude Code 쪽 끄기·런처 종료 신호): 사람에게 묻지 않는다(작업 20261202-shortcuts K7)
+      programmaticQuit = true;
       // 로그인(쿠키)을 잃지 않게 디스크에 쓰고 끝낸다(R2: 다시 켜도 유지)
       await session.fromPartition(SHARED_PARTITION).cookies.flushStore().catch(() => undefined);
       app.quit();
@@ -332,6 +334,17 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       item?.click();
       return { type: 'done' };
     }
+    case 'humanKey':
+      human?.humanKey(m.key);
+      return { type: 'done' };
+    case 'humanQuit':
+      // 답을 먼저 보낸 뒤 끈다(끄기를 고르면 이 연결이 닫힌다)
+      setImmediate(() => { if (m.via === 'menu') app.quit(); else human?.win.close(); });
+      return { type: 'done' };
+    case 'printState':
+      return { type: 'printState', printed: human?.printed() ?? [] };
+    case 'quitPrompts':
+      return { type: 'quitPrompts', count: quitPrompts.count, text: quitPrompts.text };
     case 'menuItem': {
       const item = Menu.getApplicationMenu()?.getMenuItemById(m.id);
       if (!item) return { type: 'error', message: `없는 메뉴 항목: ${m.id}` };
@@ -478,7 +491,39 @@ app.on('window-all-closed', () => app.quit());
 let recordingQuit: 'none' | 'waiting' | 'ready' = 'none';
 /** macOS 시스템 종료·로그아웃 중(powerMonitor shutdown). 이때는 종료를 막지 않는다(quitAction). 곧 오는 종료 한 번에만 쓴다 */
 const systemEnding = new SystemEnding(SYSTEM_ENDING_WINDOW_MS);
+/**
+ * 종료 전 확인(작업 20261202-shortcuts K7): 사람이 ⌘Q·메뉴 종료·창 닫기로 끌 때 에이전트 세션이 있거나 녹화 중이면 묻는다.
+ * 런처 종료(Claude Code 쪽 끄기)·앱 안 업데이트(programmaticQuit), OS 종료·로그아웃(systemEnding)에는 묻지 않는다
+ */
+let programmaticQuit = false;
+let quitConfirmed = false;
+const quitPrompts = { count: 0, text: '' };
+const confirmHumanQuit = (): boolean => {
+  const sessions = agents.size;
+  const recordingNow = recording?.active ?? false;
+  if (sessions === 0 && !recordingNow) return true;
+  const parts = [
+    ...(sessions > 0 ? [`에이전트 세션 ${sessions}개가 돌고 있습니다. 끄면 연결이 끊깁니다.`] : []),
+    ...(recordingNow ? ['녹화 중입니다. 끄면 거기까지 저장하고 끕니다.'] : []),
+  ];
+  quitPrompts.count += 1;
+  quitPrompts.text = parts.join(' ');
+  // 시험은 창 대신 정해 둔 답을 쓴다(창이 시험을 멈춘다). 묶은 앱은 이 값을 읽지 않는다
+  const testAnswer = app.isPackaged ? undefined : process.env.AGENT_BROWSER_TEST_QUIT_ANSWER;
+  if (testAnswer === 'quit' || testAnswer === 'cancel') return testAnswer === 'quit';
+  const options = { type: 'warning' as const, buttons: ['끄기', '취소'], defaultId: 1, cancelId: 1, message: 'Agent Browser를 끌까요?', detail: quitPrompts.text };
+  const choice = human && !human.win.isDestroyed() ? dialog.showMessageBoxSync(human.win, options) : dialog.showMessageBoxSync(options);
+  return choice === 0;
+};
+/** 사람이 끄는 길이면 묻고, 끄기로 했으면 true(이미 정했으면 다시 묻지 않는다) */
+const humanMayQuit = (): boolean => {
+  if (programmaticQuit || quitConfirmed || systemEnding.active(Date.now())) return true;
+  if (!confirmHumanQuit()) return false;
+  quitConfirmed = true;
+  return true;
+};
 app.on('before-quit', (e) => {
+  if (!humanMayQuit()) { e.preventDefault(); return; }
   const ending = systemEnding.consume(Date.now());
   const action = quitAction({ recording: recording?.active ?? false, state: recordingQuit, systemEnding: ending });
   if (action === 'allow') {
@@ -571,8 +616,11 @@ app.whenReady().then(() => {
   human.showBookmarks(bookmarks);
   // 업데이트를 누르면 설치 스크립트를 띄운 뒤 끝난다. 끝내기 전에 쿠키를 디스크에 쓴다(quit 명령과 같다)
   updater = startUpdater(readSettings(app.getPath('userData')).updateCheck, (s) => human?.showUpdate(s), () => {
+    programmaticQuit = true; // 업데이트 설치는 사람이 이미 눌러 정했다(K7)
     void session.fromPartition(SHARED_PARTITION).cookies.flushStore().catch(() => undefined).then(() => app.quit());
   });
+  // 창 닫기도 사람이 끄는 길이다(K7). 취소하면 창을 닫지 않는다
+  human.win.on('close', (e) => { if (!humanMayQuit()) e.preventDefault(); });
   human.win.on('closed', () => {
     human = undefined;
     app.quit();

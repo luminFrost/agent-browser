@@ -15,7 +15,8 @@ export interface UpdateMenu { check(): void }
 /** 탭 단축키 동작(카드 20261125-tab-usability K2). selectTab은 1~8번째 또는 마지막 */
 export type TabAction = 'newTab' | 'reopenTab' | 'duplicateTab' | 'closeTab' | 'focusAddress' | 'reload' | 'back' | 'forward'
   | 'nextTab' | 'prevTab' | 'toggleBookmark' | 'importBookmarksFile' | 'exportBookmarksFile' | 'newBookmarkFolder' | 'devtools'
-  | 'find' | 'findNext' | 'findPrev' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'capture' | 'record' | { selectTab: number | 'last' };
+  | 'find' | 'findNext' | 'findPrev' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'capture' | 'record'
+  | 'hardReload' | 'stop' | 'print' | { selectTab: number | 'last' };
 /** 메뉴의 탭 동작을 부를 곳(사람 창) */
 export interface TabMenu { run(action: TabAction): void }
 /** 메뉴 "북마크" 아래 목록과 고를 때 부를 곳(카드 20261125-bookmarks) */
@@ -72,8 +73,11 @@ export function themePopupMenu(current: ThemeMode, pick: (mode: ThemeMode) => vo
 }
 /** 숫자로 고르는 탭 수(⌘1~⌘8). ⌘9는 마지막 탭(Chrome과 같다) */
 const NUMBERED_TABS = 8;
-/** 녹화 시작·중지 단축키(작업 20261201-recording). Chrome에서 ⇧⌘R은 강력 새로고침이지만 이 앱 새로고침은 ⌘R 하나다 */
-export const RECORD_ACCELERATOR = 'CmdOrCtrl+Shift+R';
+/**
+ * 녹화 시작·중지 단축키(작업 20261201-recording). ⇧⌘R은 Chrome의 캐시 무시 새로고침·Safari의 읽기 모드라 손버릇으로 눌러 녹화가 시작되지 않게
+ * Chrome·Safari·macOS가 쓰지 않는 ⌥⇧⌘R로 옮겼다(작업 20261202-shortcuts K1, 사람 결정)
+ */
+export const RECORD_ACCELERATOR = 'Alt+Shift+CmdOrCtrl+R';
 /** 메뉴 "업데이트 확인…" 항목 id */
 export const UPDATE_CHECK_MENU_ID = 'update-check';
 
@@ -92,6 +96,9 @@ export function appMenuTemplate(
     act('duplicate-tab', '탭 복제', 'CmdOrCtrl+Shift+K', 'duplicateTab'),
     act('focus-address', '주소창으로', 'CmdOrCtrl+L', 'focusAddress'),
     { type: 'separator' },
+    // 지금 보이는 탭을 macOS 인쇄 창으로(인쇄 창에서 PDF 저장, 작업 20261202-shortcuts K5)
+    act('print', '인쇄…', 'CmdOrCtrl+P', 'print'),
+    { type: 'separator' },
     act('close-tab', '탭 닫기', 'CmdOrCtrl+W', 'closeTab'),
   ];
   const tabMenu: MenuItemConstructorOptions = {
@@ -99,6 +106,11 @@ export function appMenuTemplate(
     submenu: [
       act('next-tab', '다음 탭', 'Ctrl+Tab', 'nextTab'),
       act('prev-tab', '이전 탭', 'Ctrl+Shift+Tab', 'prevTab'),
+      // Chrome(⌘⌥→·←)·Safari(⇧⌘]·[)의 탭 이동 키. 같은 동작의 숨은 항목(작업 20261202-shortcuts K4)
+      { ...act('next-tab-arrow', '다음 탭', 'Alt+CmdOrCtrl+Right', 'nextTab'), visible: false },
+      { ...act('prev-tab-arrow', '이전 탭', 'Alt+CmdOrCtrl+Left', 'prevTab'), visible: false },
+      { ...act('next-tab-bracket', '다음 탭', 'CmdOrCtrl+Shift+]', 'nextTab'), visible: false },
+      { ...act('prev-tab-bracket', '이전 탭', 'CmdOrCtrl+Shift+[', 'prevTab'), visible: false },
       { type: 'separator' },
       ...Array.from({ length: NUMBERED_TABS }, (_, i) => act(`select-tab-${i + 1}`, `${i + 1}번째 탭`, `CmdOrCtrl+${i + 1}`, { selectTab: i + 1 })),
       act('select-tab-last', '마지막 탭', `CmdOrCtrl+${NUMBERED_TABS + 1}`, { selectTab: 'last' }),
@@ -134,6 +146,9 @@ export function appMenuTemplate(
     label: '보기',
     submenu: [
       act('reload', '새로고침', 'CmdOrCtrl+R', 'reload'),
+      // Chrome과 같은 캐시 무시 새로고침(⇧⌘R, 작업 20261202-shortcuts K1)과 로딩 멈추기(⌘., K2. Esc는 페이지에 가야 하므로 메뉴에 걸지 않는다)
+      act('hard-reload', '캐시 무시 새로고침', 'CmdOrCtrl+Shift+R', 'hardReload'),
+      act('stop', '멈추기', 'CmdOrCtrl+.', 'stop'),
       act('back', '뒤로', 'CmdOrCtrl+[', 'back'),
       act('forward', '앞으로', 'CmdOrCtrl+]', 'forward'),
       { type: 'separator' },
@@ -158,11 +173,16 @@ export function appMenuTemplate(
     }],
   };
   if (platform === 'darwin') {
+    // 창 전체 화면(⌃⌘F, macOS 관례. 작업 20261202-shortcuts K6). 동영상·페이지의 HTML 전체 화면은 사이트 권한 작업에서 다룬다
+    const viewMac: MenuItemConstructorOptions = {
+      ...view,
+      submenu: [...(view.submenu as MenuItemConstructorOptions[]), { type: 'separator' }, { role: 'togglefullscreen', label: '전체 화면', accelerator: 'Ctrl+Cmd+F' }],
+    };
     return [
       { label: appName, submenu: [{ role: 'about' }, checkUpdate, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
       { label: '파일', submenu: tabFile },
       edit,
-      view,
+      viewMac,
       bookmarkMenu,
       tabMenu,
       { label: '창', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, closeWindow] },
