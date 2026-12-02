@@ -92,7 +92,7 @@ for (const way of ['--inspect-brk 인자', 'NODE_OPTIONS=--inspect-brk'] as cons
       await page.goto('data:text/html,<h1 id="t">ok</h1>');
       expect(await page.textContent('#t')).toBe('ok');
       await cdp.close();
-      // SIGUSR1도 런처의 디버거를 켜지 못한다(nodeCliInspect 퓨즈)
+      // SIGUSR1도 런처의 디버거를 켜지 못한다. Node 모드에서는 퓨즈가 아니라 src/launcher/blockInspectSignal.ts의 처리기가 막는다(ADR-0013)
       const launcher = launcherOf(profile);
       expect(launcher).toBeDefined();
       process.kill(launcher!, 'SIGUSR1');
