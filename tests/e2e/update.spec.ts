@@ -172,7 +172,7 @@ test('U2: dmg 받기가 실패하면 실패 문구와 다시 누를 버튼이 �
 const INSTALLER_SPAWN_GRACE_MS = 1000;
 // 작업 20261202-hardening H5: 서명이 없거나 틀리거나 dmg가 바뀌면 설치하지 않는다(ADR-0013)
 const H5_CASES = [
-  { name: '알린 뒤 서명 파일이 사라짐(같은 버전으로 CI를 다시 돌려 옛 서명을 지움)', setup: () => { sigStatus = 404; }, reason: '서명이 없어', downloads: false },
+  { name: '알린 뒤 서명 파일을 받지 못함(사람이 지웠거나 받기 실패)', setup: () => { sigStatus = 404; }, reason: '서명이 없어', downloads: false },
   { name: '다른 키의 서명(계정이 털려 가짜 dmg와 서명을 함께 올림)', setup: () => { sigBody = signBody(DMG_BODY, otherKey); }, reason: '서명이 맞지 않아', downloads: true },
   { name: '옛 버전에 서명한 dmg를 새 버전 이름으로 다시 올림(되돌리기)', setup: () => { sigBody = signBody(DMG_BODY, testKey, '0.3.0'); }, reason: '서명이 맞지 않아', downloads: true },
   { name: '받은 dmg가 1바이트 바뀜', setup: () => { dmgBody = DMG_BODY.replace('9.9.9', '9.9.8'); }, reason: '서명이 맞지 않아', downloads: true },

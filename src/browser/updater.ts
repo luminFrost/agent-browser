@@ -97,7 +97,7 @@ export function startUpdater(enabled: boolean, show: (s: UpdateState) => void, q
       // 지난 업데이트에서 받은 dmg는 지운다(버전마다 약 120MB가 쌓이지 않게)
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
-      // 서명 파일을 못 받으면 dmg를 받지도 않는다(H5). 알린 뒤 같은 버전으로 CI를 다시 돌려 옛 서명이 지워졌을 수 있다(docs/setup.md)
+      // 서명 파일을 못 받으면 dmg를 받지도 않는다(H5). 알린 뒤 사람이 그 서명 파일을 지웠거나 받기가 실패한 경우다
       const sigRes = await net.fetch(target.sigUrl, { signal: AbortSignal.timeout(SIGNATURE_FETCH_TIMEOUT_MS) });
       if (!sigRes.ok) throw new Error(`${SIGNATURE_MISSING}(HTTP ${sigRes.status})`);
       // 큰 응답을 메모리에 다 받기 전에 거른다

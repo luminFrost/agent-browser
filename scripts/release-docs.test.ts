@@ -159,6 +159,8 @@ describe('업데이트 서명 절차 (H6)', () => {
     expect(workflow).not.toContain('delete-asset');
     expect(section).toMatch(/같은 버전으로 다시 올리지 않는다/);
     expect(section).not.toMatch(/같은 버전으로 다시 실행하면 그 Release의 파일을 바꿔 올린다/);
+    // 올리기가 실패해 초안·빈 Release가 남으면 사람이 지우고 다시 돌리는 안내(검증 3회차, 사람 결정 "안내로 두기")
+    expect(section).toMatch(/gh release delete v<버전> --repo luminFrost\/agent-browser --yes/);
   });
 
   it('서명을 덧붙이기 전에는 앱이 그 업데이트를 알리지도 설치하지도 않는다는 안내가 있다', () => {
