@@ -334,7 +334,11 @@ export class TabStrip {
     wc.on('focus', () => this.options.onTabFocus?.(tab.view));
     if (this.options.escapeStopsLoading) {
       // 막지 않는다(preventDefault 없음): 페이지도 Esc를 받는다. 로딩 중일 때만 멈춘다(Chrome과 같다)
-      wc.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'Escape' && wc.isLoading()) wc.stop(); });
+      // 한글 조합 취소의 Esc, 보조 키를 함께 누른 Esc는 멈추지 않는다(자체 리뷰 지적)
+      wc.on('before-input-event', (_e, input) => {
+        const plain = !input.isComposing && !input.meta && !input.control && !input.alt && !input.shift;
+        if (input.type === 'keyDown' && input.key === 'Escape' && plain && wc.isLoading()) wc.stop();
+      });
     }
     const update = () => this.emit();
     wc.on('did-start-loading', update);

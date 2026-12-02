@@ -129,7 +129,8 @@ interface Window {
     shownAddress = active?.url ?? '';
     if (switched || viewing !== null || document.activeElement !== address) address.value = shownAddress;
     loading.hidden = !active?.loading;
-    activeLoading = active?.loading === true;
+    // 세션을 보는 중에는 읽기 전용이라 멈출 수 없다. ✕를 보이지 않는다(자체 리뷰 지적)
+    activeLoading = viewing === null && active?.loading === true;
     reload.textContent = activeLoading ? '✕' : '↻';
     reload.title = activeLoading ? '멈추기 (Esc)' : '새로고침 (⌘R)';
     back.disabled = !s.canGoBack;

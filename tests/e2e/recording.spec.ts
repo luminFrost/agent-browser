@@ -240,6 +240,8 @@ if (process.platform === 'darwin') {
   });
 
   test('R3: 녹화 중 사람 창을 닫아도(앱 종료가 두 번 불린다) 저장을 기다린 뒤 끝난다', async () => {
+    // 녹화 중 창 닫기는 종료 전 확인을 묻는다(작업 20261202-shortcuts K7). 사람이 "끄기"를 고른 경우다. 앱은 띄울 때 환경을 읽으므로 이 시험만의 앱을 띄운다
+    await app.stop(); process.env.AGENT_BROWSER_TEST_QUIT_ANSWER = 'quit'; app = await launch({ hidden: false, downloadsDir: downloads }); delete process.env.AGENT_BROWSER_TEST_QUIT_ANSWER;
     const url = await go('/rec?tone=1');
     expect(await mp4Supported(url)).toBe(true);
     const started = await startRecording();
