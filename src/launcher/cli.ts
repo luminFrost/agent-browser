@@ -1,3 +1,5 @@
+// 맨 먼저: SIGUSR1 디버거 막기(ADR-0013)
+import './blockInspectSignal';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { startApp, type RunningApp } from './app';

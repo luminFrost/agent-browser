@@ -105,7 +105,22 @@ dmg는 GitHub Actions의 macOS(arm64) 러너가 만든다(`.github/workflows/rel
 2. 둘 중 하나로 실행한다.
    - 태그: `git tag v<버전> && git push origin v<버전>` (태그와 `package.json` 버전이 다르면 CI가 멈춘다)
    - 수동: GitHub의 Actions → release → Run workflow (그 버전으로 태그를 만든다)
-3. 같은 버전으로 다시 실행하면 그 Release의 파일을 바꿔 올린다.
+3. 같은 버전으로 다시 올리지 않는다. 그 버전 Release가 이미 있으면 CI가 묶기 전에 멈춘다(다시 올리면 dmg가 바뀌어 서명과 어긋난다, ADR-0013). 고칠 것이 있으면 버전을 올려 1부터 다시 한다. CI가 실패해 Release가 생기지 않았으면 같은 버전으로 다시 실행해도 된다. Release를 만들다 파일 올리기가 실패해 초안이나 dmg 없는 Release가 남았으면 CI가 "이미 있다"로 멈춘다. 그때는 Release 화면에서 dmg가 없는 것을 확인하고 `gh release delete v<버전> --repo luminFrost/agent-browser --yes`로 지운 뒤 다시 실행한다(태그는 남겨도 된다).
+4. **업데이트 서명을 덧붙인다(이 Mac에서, 사람이 한다. ADR-0013).** 앱 안 업데이트는 dmg의 서명을 확인한 뒤에만 설치한다. 서명을 덧붙이기 전에는 앱이 그 업데이트를 알리지 않는다(이미 알린 뒤 서명이 지워졌으면 눌러도 "서명이 없어 설치하지 않았습니다"). CI가 Release를 올린 뒤:
+   ```bash
+   rm -rf /tmp/agent-browser-sign && mkdir -p /tmp/agent-browser-sign
+   gh release download v<버전> --repo luminFrost/agent-browser --dir /tmp/agent-browser-sign -p 'Agent-Browser-*-arm64.dmg'
+   # CI가 그 dmg를 만들 때 실행 기록에 남긴 지문(dmg SHA-256). 그 버전 태그의 커밋에서 성공한 실행만 고른다(가장 최근 실행이 아니다)
+   TAG_SHA=$(gh api repos/luminFrost/agent-browser/commits/v<버전> --jq .sha)
+   RUN_ID=$(gh run list --repo luminFrost/agent-browser --workflow release.yml --commit "$TAG_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+   echo "태그 커밋 $TAG_SHA, 실행 $RUN_ID"   # Actions 화면의 그 실행과 같은지 눈으로도 본다
+   CI_SHA=$(gh run view "$RUN_ID" --repo luminFrost/agent-browser --log | grep -oE 'dmg SHA-256: [0-9a-f]{64}' | head -1 | cut -d' ' -f3)
+   node scripts/update-signing.mjs sign /tmp/agent-browser-sign/Agent-Browser-<버전>-arm64.dmg --sha256 "$CI_SHA"
+   gh release upload v<버전> --repo luminFrost/agent-browser /tmp/agent-browser-sign/Agent-Browser-<버전>-arm64.dmg.sig --clobber
+   ```
+   - 서명 명령은 받은 dmg의 지문이 CI 실행 기록의 지문과 다르면 서명하지 않고 멈춘다(CI가 올린 뒤 서명 전에 dmg가 바뀐 경우). 그때는 서명하지 말고 Release와 Actions 기록을 살펴본다.
+   - 비밀 키는 `~/.config/agent-browser/update-signing-key.pem`(권한 0600)에만 둔다. 저장소·GitHub·CI 비밀값에 올리지 않는다. 이 키가 없으면 서명할 수 없고, 잃으면 이미 깐 앱은 새 키를 넣은 버전을 손으로 다시 깔아야 한다(2-가). 백업은 사람이 안전한 곳에 한다.
+   - 처음 한 번만: `node scripts/update-signing.mjs keygen`으로 키를 만들고, 출력된 공개 키를 `src/browser/updateSignature.ts`의 `UPDATE_PUBLIC_KEY_PEM`에 넣어 main에 합친다. 이미 키가 있으면 `keygen`은 덮어쓰지 않고 멈춘다. 공개 키를 다시 보려면 `node scripts/update-signing.mjs pubkey`.
 
 ## 쓸 때 (설치 뒤, 다른 프로젝트에서)
 

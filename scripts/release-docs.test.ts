@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { signatureAssetName } from '../src/browser/update';
 
 const ROOT = resolve(__dirname, '..');
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string; build: { dmg: { artifactName: string } } };
@@ -113,5 +114,56 @@ describe('소스 없이 dmg로 설치 (카드 20261119-release-ci)', () => {
     expect(quick).toContain(`claude mcp add --scope user agent-browser -- "${attachPath}"`);
     expect(quick).toMatch(/업데이트/);
     expect(quick.indexOf('releases/latest')).toBeLessThan(quick.indexOf('git clone') === -1 ? Infinity : quick.indexOf('git clone'));
+  });
+});
+
+// 작업 20261202-hardening H6: 업데이트 서명 절차(ADR-0013). 문서의 서명 파일 이름이 앱이 찾는 이름과 같아야 한다(I-016)
+describe('업데이트 서명 절차 (H6)', () => {
+  const section = setup.slice(setup.indexOf('## Release 올리기'), setup.indexOf('## 쓸 때'));
+  const sigName = signatureAssetName(pkg.version);
+
+  it('키 만들기(한 번)·서명·서명 파일 올리기 명령이 Release 절차에 있고, 서명 파일 이름이 앱이 찾는 이름(<dmg>.sig)과 같다', () => {
+    expect(section).toContain('node scripts/update-signing.mjs keygen');
+    expect(section).toContain('node scripts/update-signing.mjs sign');
+    expect(sigName).toBe(`${dmgName}.sig`);
+    expect(section).toContain(sigName.replace(pkg.version, '<버전>'));
+    expect(section).toMatch(/gh release upload v<버전> [^\n]*\.sig/);
+  });
+
+  it('비밀 키는 저장소 밖(~/.config/agent-browser)에 두고, 저장소에 올리지 않는다는 안내가 있다', () => {
+    expect(section).toContain('~/.config/agent-browser/update-signing-key.pem');
+    expect(section).toMatch(/저장소[^\n]*올리지 않는다|GitHub[^\n]*올리지 않는다/);
+  });
+
+  it('CI가 만든 dmg의 지문을 실행 기록에 남기고, 서명 명령은 그 지문(--sha256)과 맞춰 본다(서명 전 바꿔치기 막기)', () => {
+    expect(workflow).toMatch(/shasum -a 256 "\$DMG"/);
+    expect(workflow).toContain('GITHUB_STEP_SUMMARY');
+    expect(workflow).toContain('dmg SHA-256');
+    expect(section).toMatch(/node scripts\/update-signing\.mjs sign [^\n]*--sha256/);
+    // 지문은 그 버전 태그 커밋에서 성공한 실행의 것이어야 한다(가장 최근 실행이 아니다, 검증 1회차 지적)
+    expect(section).toMatch(/gh run list [^\n]*--commit "\$TAG_SHA"[^\n]*--status success/);
+    expect(section).toMatch(/TAG_SHA=\$\(gh api repos\/luminFrost\/agent-browser\/commits\/v<버전>/);
+    expect(section).toContain('dmg SHA-256');
+  });
+
+  it('이미 Release가 있는 버전이면 CI가 묶기 전에 멈추고 올리지 않는다(새 dmg와 옛 서명이 섞이거나 지문 실행이 헷갈리지 않게, 사람 결정 2026-12-02)', () => {
+    const check = workflow.indexOf('gh release view "v$VERSION"');
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThan(workflow.indexOf('npm run dist')); // 묶기 전에 본다
+    expect(workflow.slice(check, check + 400)).toMatch(/exit 1/);
+    // gh는 토큰이 없으면 실패하고, 그러면 "Release 없음"으로 잘못 읽힌다. 그 단계에 토큰이 있어야 한다
+    const step = workflow.slice(workflow.lastIndexOf('- name:', check), check);
+    expect(step).toContain('GH_TOKEN: ${{ github.token }}');
+    expect(workflow).not.toContain('--clobber');
+    expect(workflow).not.toContain('gh release upload');
+    expect(workflow).not.toContain('delete-asset');
+    expect(section).toMatch(/같은 버전으로 다시 올리지 않는다/);
+    expect(section).not.toMatch(/같은 버전으로 다시 실행하면 그 Release의 파일을 바꿔 올린다/);
+    // 올리기가 실패해 초안·빈 Release가 남으면 사람이 지우고 다시 돌리는 안내(검증 3회차, 사람 결정 "안내로 두기")
+    expect(section).toMatch(/gh release delete v<버전> --repo luminFrost\/agent-browser --yes/);
+  });
+
+  it('서명을 덧붙이기 전에는 앱이 그 업데이트를 알리지도 설치하지도 않는다는 안내가 있다', () => {
+    expect(section).toMatch(/서명[^\n]*전에는[^\n]*알리지 않는다/);
   });
 });

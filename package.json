@@ -50,6 +50,12 @@
       "main": "dist/app/entry.js"
     },
     "asar": false,
+    "electronFuses": {
+      "runAsNode": true,
+      "enableCookieEncryption": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false
+    },
     "mac": {
       "target": [
         {

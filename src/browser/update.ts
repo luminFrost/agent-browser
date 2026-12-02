@@ -13,7 +13,8 @@ export const UPDATE_FETCH_TIMEOUT_MS = 20_000;
 export const UPDATE_DOWNLOAD_DIR = 'agent-browser-update';
 
 /** 새 버전 정보 */
-export interface UpdateInfo { version: string; dmgName: string; dmgUrl: string; pageUrl?: string }
+/** sigUrl: 그 dmg의 서명 파일 주소(작업 20261202-hardening H5) */
+export interface UpdateInfo { version: string; dmgName: string; dmgUrl: string; sigUrl: string; pageUrl?: string }
 
 /** 패널과 진단에 보이는 상태 */
 export type UpdateState =
@@ -29,6 +30,8 @@ export type UpdateState =
 
 /** dmg 이름: package.json build.dmg.artifactName(`Agent-Browser-${version}-${arch}.${ext}`)과 같은 규칙. 앱은 arm64만 낸다 */
 export const dmgAssetName = (version: string) => `Agent-Browser-${version}-arm64.dmg`;
+/** Release에 dmg와 함께 올리는 서명 파일 이름(ADR-0013) */
+export const signatureAssetName = (version: string) => `${dmgAssetName(version)}.sig`;
 
 const parse = (v: string) => /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v.trim())?.slice(1).map(Number);
 /** a > b면 양수, 같으면 0, a < b면 음수. 형식이 아니면 NaN */
@@ -47,7 +50,10 @@ export function latestReleaseApi(repository: unknown): string | undefined {
   return m ? `https://api.github.com/repos/${m[1]}/${m[2]}/releases/latest` : undefined;
 }
 
-/** GitHub Release 응답 → 지금보다 높고 그 버전 dmg가 있으면 업데이트 정보 */
+/**
+ * GitHub Release 응답 → 지금보다 높고 그 버전 dmg와 서명 파일(<dmg>.sig)이 있으면 업데이트 정보.
+ * 서명이 아직 없으면(CI가 올리고 사람이 덧붙이기 전) 알리지 않는다. 눌러도 설치할 수 없기 때문이다(작업 20261202-hardening H5)
+ */
 export function parseRelease(body: unknown, current: string): UpdateInfo | undefined {
   if (!body || typeof body !== 'object') return undefined;
   const r = body as { tag_name?: unknown; html_url?: unknown; assets?: unknown };
@@ -55,9 +61,15 @@ export function parseRelease(body: unknown, current: string): UpdateInfo | undef
   const version = r.tag_name.replace(/^v/, '');
   if (!(compareVersions(version, current) > 0)) return undefined;
   const dmgName = dmgAssetName(version);
-  const asset = (r.assets as { name?: unknown; browser_download_url?: unknown }[]).find((a) => a?.name === dmgName);
+  const assets = r.assets as { name?: unknown; browser_download_url?: unknown }[];
+  const asset = assets.find((a) => a?.name === dmgName);
   if (!asset || typeof asset.browser_download_url !== 'string') return undefined;
-  return { version, dmgName, dmgUrl: asset.browser_download_url, ...(typeof r.html_url === 'string' ? { pageUrl: r.html_url } : {}) };
+  const sig = assets.find((a) => a?.name === signatureAssetName(version));
+  if (!sig || typeof sig.browser_download_url !== 'string') return undefined;
+  return {
+    version, dmgName, dmgUrl: asset.browser_download_url, sigUrl: sig.browser_download_url,
+    ...(typeof r.html_url === 'string' ? { pageUrl: r.html_url } : {}),
+  };
 }
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;

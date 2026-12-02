@@ -82,7 +82,7 @@ defaults read "/Applications/Agent Browser.app/Contents/Info" CFBundleShortVersi
 
 > 업데이트한 뒤 Mac에서만 볼 수 있는 동작(최소화·Cmd+H, 다른 앱 포커스, 승인 알림)은 [`docs/verify/20261128-company-pc-check-0.3.0.md`](docs/verify/20261128-company-pc-check-0.3.0.md) 확인표로 확인한다.
 
-> **v0.2.4부터는 앱이 알려 준다.** 앱을 켤 때와 1시간마다 최신 Release를 확인해(v0.2.6부터 메뉴 **Agent Browser > 업데이트 확인…**으로 바로 확인할 수도 있다), 새 버전이면 패널 맨 위에 "새 버전 x.y.z"와 **업데이트** 버튼을 보인다. 누르면 dmg를 받아 같은 자리의 앱을 바꾸고 다시 켠다(에이전트 세션은 끊기니 Claude Code에서 `/mcp`로 다시 연결). 회사망이 GitHub를 막으면 줄이 안 보일 뿐 앱은 그대로다. 끄려면 앱을 끄고 `~/Library/Application Support/agent-browser/settings.json`에 `"updateCheck": false`를 넣는다(ADR-0010).
+> **v0.2.4부터는 앱이 알려 준다.** 앱을 켤 때와 1시간마다 최신 Release를 확인해(v0.2.6부터 메뉴 **Agent Browser > 업데이트 확인…**으로 바로 확인할 수도 있다), 새 버전이면 패널 맨 위에 "새 버전 x.y.z"와 **업데이트** 버튼을 보인다. 누르면 dmg를 받아 서명을 확인한 뒤(서명 확인이 들어간 다음 버전부터. 서명이 없거나 맞지 않으면 설치하지 않는다) 같은 자리의 앱을 바꾸고 다시 켠다(에이전트 세션은 끊기니 Claude Code에서 `/mcp`로 다시 연결). 회사망이 GitHub를 막으면 줄이 안 보일 뿐 앱은 그대로다. 끄려면 앱을 끄고 `~/Library/Application Support/agent-browser/settings.json`에 `"updateCheck": false`를 넣는다(ADR-0010).
 >
 > Claude Code에게 "agent-browser 업데이트 확인해 줘"라고 해도 된다. [`docs/setup.md`](docs/setup.md)의 "업데이트" 절차대로 버전을 비교하고, 새 버전이면 설치까지 한다.
 
@@ -187,6 +187,7 @@ flowchart LR
 ## 알려진 한계
 
 - **서명 없음.** 처음 열 때 우클릭 → 열기가 필요하다. 회사 정책에 따라 아예 안 열릴 수 있다.
+- **쿠키는 디스크에 평문으로 저장된다.** 로그인 쿠키 파일(`~/Library/Application Support/agent-browser/Partitions/shared/Cookies`)을 같은 Mac의 다른 프로그램이 읽을 수 있다. 쿠키 암호화는 임시 서명 때문에 업데이트마다 키체인 암호 창이 떠서 아직 켜지 않았다(개선 과제 K6, [ADR-0013](docs/adr/0013-debugger-fuses-and-update-signature.md)).
 - **승인은 보조 장치.** `fetch`·XHR로 보내는 요청은 묻지 않는다([ADR-0005](docs/adr/0005-narrow-allowlist-and-gate-all-posts.md)). 에이전트는 사람과 같은 계정으로 움직이고, 실제 계정에서 한 행동은 되돌릴 수 없다.
 - **보는 중 휠 스크롤은 막지 못한다.** 세션을 지켜보는 동안 페이지 클릭·키 입력은 에이전트 페이지에 닿지 않지만, 휠로 스크롤하면 에이전트 페이지의 스크롤 위치가 바뀐다([ADR-0009](docs/adr/0009-sessions-in-human-window.md) 결과).
 - **창 하나에 묶인다.** 사람 창을 최소화하거나 숨기면 세션 탭의 그리기도 영향을 받을 수 있다(macOS 확인 중).
