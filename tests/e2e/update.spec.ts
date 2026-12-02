@@ -1,18 +1,25 @@
 // 카드 20261123-update-notice U1·U2: 앱 안 업데이트 알림과 한 번 눌러 업데이트.
 // 개발 실행은 GitHub에 묻지 않으므로 시험 서버(AGENT_BROWSER_UPDATE_URL)와 가짜 설치 스크립트(AGENT_BROWSER_UPDATE_INSTALLER)로 켠다(ADR-0010 4).
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
 import { launch, humanUi, evaluate, waitFor, tempDir } from './helpers';
 import type { RunningApp } from '../../src/launcher/app';
-import { UPDATE_FIRST_CHECK_DELAY_MS, appBundlePath } from '../../src/browser/update';
+import { UPDATE_DOWNLOAD_DIR, UPDATE_FIRST_CHECK_DELAY_MS, appBundlePath } from '../../src/browser/update';
 // 개발 실행의 브라우저 실행 파일(electron 패키지가 경로 문자열을 내보낸다)
 import electronPath from 'electron';
 
 const CURRENT = (JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8')) as { version: string }).version;
 const DMG_BODY = 'fake dmg bytes 9.9.9';
+// 업데이트 서명(작업 20261202-hardening H5, ADR-0013): 시험 키로 서명한다. 개발 실행만 AGENT_BROWSER_UPDATE_PUBLIC_KEY로 공개 키를 바꿀 수 있다
+const testKey = generateKeyPairSync('ed25519');
+const otherKey = generateKeyPairSync('ed25519');
+const TEST_PUBLIC_KEY = testKey.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+const signBody = (body: string, key = testKey) => sign(null, createHash('sha256').update(body).digest(), key.privateKey).toString('base64');
 
 let app: RunningApp | undefined;
 let server: Server;
@@ -21,16 +28,21 @@ let hits: string[];
 /** 시험 서버가 /latest에 줄 응답 */
 let latest: { status: number; body: string };
 let dmgStatus = 200;
+/** dmg로 줄 내용(받은 뒤 바뀐 dmg를 흉내) */
+let dmgBody = DMG_BODY;
+/** /sig로 줄 서명 */
+let sigBody = signBody(DMG_BODY);
 /** dmg 응답을 늦추는 시간(받는 중 문구를 보기 위해) */
 let dmgDelayMs = 0;
 const saved = { ...process.env };
 
 test.beforeEach(async () => {
-  hits = []; dmgStatus = 200; dmgDelayMs = 0;
+  hits = []; dmgStatus = 200; dmgDelayMs = 0; dmgBody = DMG_BODY; sigBody = signBody(DMG_BODY);
   server = createServer((req, res) => {
     hits.push(`${req.method} ${req.url}`);
     if (req.url === '/latest') { res.statusCode = latest.status; res.setHeader('content-type', 'application/json'); return res.end(latest.body); }
-    if (req.url === '/dmg') { res.statusCode = dmgStatus; setTimeout(() => res.end(dmgStatus === 200 ? DMG_BODY : 'nope'), dmgDelayMs); return; }
+    if (req.url === '/dmg') { res.statusCode = dmgStatus; setTimeout(() => res.end(dmgStatus === 200 ? dmgBody : 'nope'), dmgDelayMs); return; }
+    if (req.url === '/sig') return res.end(sigBody);
     res.statusCode = 404; res.end();
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -42,8 +54,12 @@ test.afterEach(async () => {
   await new Promise<void>((r) => server.close(() => r()));
 });
 
-const release = (tag: string, dmg = `Agent-Browser-${tag.replace(/^v/, '')}-arm64.dmg`) => JSON.stringify({
-  tag_name: tag, html_url: `${base}/page`, assets: [{ name: dmg, browser_download_url: `${base}/dmg` }, { name: 'install-mac.sh', browser_download_url: `${base}/sh` }],
+const release = (tag: string, dmg = `Agent-Browser-${tag.replace(/^v/, '')}-arm64.dmg`, withSig = true) => JSON.stringify({
+  tag_name: tag, html_url: `${base}/page`, assets: [
+    { name: dmg, browser_download_url: `${base}/dmg` },
+    ...(withSig ? [{ name: `${dmg}.sig`, browser_download_url: `${base}/sig` }] : []),
+    { name: 'install-mac.sh', browser_download_url: `${base}/sh` },
+  ],
 });
 /** 가짜 설치 스크립트: 받은 인자와 dmg 내용을 파일에 적는다 */
 function fakeInstaller(): { path: string; out: string } {
@@ -55,7 +71,7 @@ function fakeInstaller(): { path: string; out: string } {
   return { path, out };
 }
 async function start(env: Record<string, string>) {
-  Object.assign(process.env, { AGENT_BROWSER_UPDATE_URL: `${base}/latest` }, env);
+  Object.assign(process.env, { AGENT_BROWSER_UPDATE_URL: `${base}/latest`, AGENT_BROWSER_UPDATE_PUBLIC_KEY: TEST_PUBLIC_KEY }, env);
   app = await launch();
   return app;
 }
@@ -143,6 +159,30 @@ test('U2: dmg 받기가 실패하면 실패 문구와 다시 누를 버튼이 �
   expect(existsSync(inst.out)).toBe(false);
   expect((await app!.request({ type: 'listWindows' }, 'windows')).windows.length).toBe(1);
 });
+
+// 작업 20261202-hardening H5: 서명이 없거나 틀리거나 dmg가 바뀌면 설치하지 않는다(ADR-0013)
+const H5_CASES = [
+  { name: '서명 파일이 Release에 없음', setup: () => { latest = { status: 200, body: release('v9.9.9', undefined, false) }; }, reason: '서명이 없어', downloads: false },
+  { name: '다른 키의 서명(계정이 털려 가짜 dmg와 서명을 함께 올림)', setup: () => { sigBody = signBody(DMG_BODY, otherKey); }, reason: '서명이 맞지 않아', downloads: true },
+  { name: '받은 dmg가 1바이트 바뀜', setup: () => { dmgBody = DMG_BODY.replace('9.9.9', '9.9.8'); }, reason: '서명이 맞지 않아', downloads: true },
+];
+for (const c of H5_CASES) {
+  test(`H5: ${c.name}이면 설치 스크립트를 띄우지 않고 앱을 끄지 않으며, 이유를 보이고 받은 dmg를 지운다`, async () => {
+    latest = { status: 200, body: release('v9.9.9') };
+    c.setup();
+    const inst = fakeInstaller();
+    await start({ AGENT_BROWSER_UPDATE_INSTALLER: inst.path });
+    await waitFor(async () => !(await banner()).hidden, '업데이트 줄');
+    await ui(`document.querySelector('#update-install').click()`);
+    await waitFor(async () => (await banner()).text.includes('업데이트 실패'), '실패 문구');
+    expect((await banner()).text).toContain(c.reason);
+    expect(hits.includes('GET /dmg')).toBe(c.downloads); // 전제: 서명이 있으면 받기까지 갔다
+    await new Promise((r) => setTimeout(r, 1000)); // 설치 스크립트가 뜰 틈을 준다
+    expect(existsSync(inst.out)).toBe(false);
+    expect(existsSync(join(tmpdir(), UPDATE_DOWNLOAD_DIR, 'Agent-Browser-9.9.9-arm64.dmg'))).toBe(false);
+    expect((await app!.request({ type: 'listWindows' }, 'windows')).windows.length).toBe(1); // 앱은 그대로 돈다
+  });
+}
 
 // 카드 20261123-update-check-now C1: 켜져 있는 동안 나온 새 버전을 메뉴로 바로 확인한다
 const clickCheck = () => app!.request({ type: 'clickMenu', id: 'update-check' }, 'done');

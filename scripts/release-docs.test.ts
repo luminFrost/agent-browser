@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { signatureAssetName } from '../src/browser/update';
 
 const ROOT = resolve(__dirname, '..');
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string; build: { dmg: { artifactName: string } } };
@@ -113,5 +114,28 @@ describe('소스 없이 dmg로 설치 (카드 20261119-release-ci)', () => {
     expect(quick).toContain(`claude mcp add --scope user agent-browser -- "${attachPath}"`);
     expect(quick).toMatch(/업데이트/);
     expect(quick.indexOf('releases/latest')).toBeLessThan(quick.indexOf('git clone') === -1 ? Infinity : quick.indexOf('git clone'));
+  });
+});
+
+// 작업 20261202-hardening H6: 업데이트 서명 절차(ADR-0013). 문서의 서명 파일 이름이 앱이 찾는 이름과 같아야 한다(I-016)
+describe('업데이트 서명 절차 (H6)', () => {
+  const section = setup.slice(setup.indexOf('## Release 올리기'), setup.indexOf('## 쓸 때'));
+  const sigName = signatureAssetName(pkg.version);
+
+  it('키 만들기(한 번)·서명·서명 파일 올리기 명령이 Release 절차에 있고, 서명 파일 이름이 앱이 찾는 이름(<dmg>.sig)과 같다', () => {
+    expect(section).toContain('node scripts/update-signing.mjs keygen');
+    expect(section).toContain('node scripts/update-signing.mjs sign');
+    expect(sigName).toBe(`${dmgName}.sig`);
+    expect(section).toContain(sigName.replace(pkg.version, '<버전>'));
+    expect(section).toMatch(/gh release upload v<버전> [^\n]*\.sig/);
+  });
+
+  it('비밀 키는 저장소 밖(~/.config/agent-browser)에 두고, 저장소에 올리지 않는다는 안내가 있다', () => {
+    expect(section).toContain('~/.config/agent-browser/update-signing-key.pem');
+    expect(section).toMatch(/저장소[^\n]*올리지 않는다|GitHub[^\n]*올리지 않는다/);
+  });
+
+  it('서명을 덧붙이기 전에는 앱이 그 업데이트를 설치하지 않는다는 안내가 있다', () => {
+    expect(section).toMatch(/서명[^\n]*전에는[^\n]*설치하지 않는다/);
   });
 });

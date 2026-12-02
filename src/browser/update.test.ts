@@ -41,6 +41,11 @@ describe('Release 응답 해석', () => {
       version: '9.9.9', dmgName: 'Agent-Browser-9.9.9-arm64.dmg', dmgUrl: 'https://dl/Agent-Browser-9.9.9-arm64.dmg', pageUrl: 'https://github.com/o/r/releases/tag/v9.9.9',
     });
   });
+  it('그 버전 서명 파일(<dmg>.sig)이 있으면 그 주소도 준다(작업 20261202-hardening H5)', () => {
+    expect(parseRelease(release('v9.9.9', ['Agent-Browser-9.9.9-arm64.dmg', 'Agent-Browser-9.9.9-arm64.dmg.sig']), '0.2.4')?.sigUrl)
+      .toBe('https://dl/Agent-Browser-9.9.9-arm64.dmg.sig');
+    expect(parseRelease(release('v9.9.9', ['Agent-Browser-9.9.9-arm64.dmg', 'Agent-Browser-9.9.8-arm64.dmg.sig']), '0.2.4')?.sigUrl).toBeUndefined();
+  });
   it('같거나 낮으면 없음', () => {
     expect(parseRelease(release('v0.2.4', ['Agent-Browser-0.2.4-arm64.dmg']), '0.2.4')).toBeUndefined();
     expect(parseRelease(release('v0.2.3', ['Agent-Browser-0.2.3-arm64.dmg']), '0.2.4')).toBeUndefined();

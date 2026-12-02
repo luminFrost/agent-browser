@@ -1,0 +1,51 @@
+#!/usr/bin/env node
+// 업데이트 dmg 서명(작업 20261202-hardening, ADR-0013). 릴리스하는 Mac에서만 쓴다. 비밀 키는 저장소·GitHub에 두지 않는다.
+//   node scripts/update-signing.mjs keygen [--key <경로>]   한 번만: 비밀 키(0600)를 만들고 공개 키를 출력한다
+//   node scripts/update-signing.mjs sign <dmg> [--key <경로>] <dmg>.sig(dmg SHA-256에 대한 ed25519 서명, base64)를 쓴다
+//   node scripts/update-signing.mjs pubkey [--key <경로>]    비밀 키에서 공개 키를 다시 출력한다
+// 앱은 src/browser/updateSignature.ts의 공개 키로 확인한다.
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+
+const DEFAULT_KEY = `${homedir()}/.config/agent-browser/update-signing-key.pem`;
+
+const fail = (message) => { console.error(`update-signing: ${message}`); process.exit(1); };
+const args = process.argv.slice(2);
+const command = args[0];
+const keyAt = args.indexOf('--key');
+const keyPath = keyAt >= 0 ? args[keyAt + 1] : DEFAULT_KEY;
+if (!keyPath) fail('--key 뒤에 경로가 없다');
+
+const readPrivateKey = () => {
+  if (!existsSync(keyPath)) fail(`비밀 키가 없다: ${keyPath} (처음이면 keygen)`);
+  const key = createPrivateKey(readFileSync(keyPath));
+  if (key.asymmetricKeyType !== 'ed25519') fail(`ed25519 키가 아니다: ${keyPath}`);
+  return key;
+};
+const publicPem = (privateKey) => createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }).toString();
+
+if (command === 'keygen') {
+  if (existsSync(keyPath)) fail(`키가 이미 있다: ${keyPath} (덮어쓰면 이미 깐 앱이 업데이트를 못 받는다)`);
+  const { privateKey } = generateKeyPairSync('ed25519');
+  mkdirSync(dirname(keyPath), { recursive: true, mode: 0o700 });
+  writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600, flag: 'wx' });
+  console.log(`비밀 키: ${keyPath} (이 Mac에만 둔다. 저장소·GitHub에 올리지 않는다)`);
+  console.log('아래 공개 키를 src/browser/updateSignature.ts의 UPDATE_PUBLIC_KEY_PEM에 넣는다:');
+  process.stdout.write(publicPem(privateKey));
+} else if (command === 'sign') {
+  const dmg = args[1];
+  if (!dmg || dmg === '--key' || !existsSync(dmg)) fail(`서명할 dmg가 없다: ${dmg ?? '(없음)'}`);
+  const key = readPrivateKey();
+  const hash = createHash('sha256');
+  await pipeline(createReadStream(dmg), hash);
+  const signature = sign(null, hash.digest(), key).toString('base64');
+  writeFileSync(`${dmg}.sig`, `${signature}\n`);
+  console.log(`서명: ${dmg}.sig`);
+} else if (command === 'pubkey') {
+  process.stdout.write(publicPem(readPrivateKey()));
+} else {
+  fail('명령: keygen | sign <dmg> | pubkey  (공통: --key <비밀 키 경로>)');
+}
