@@ -1,6 +1,26 @@
 # 검증 보고: 20261202-hardening (디버거 막기·업데이트 서명)
 정본: docs/spec-hardening.md · 규모 M · 검증 강도 엄격
 
+**결론: 모두 PASS(판정 커밋 a69a114, 검증 3회차 + 문서 고침 확인).**
+
+**사람이 할 일:**
+- `/aif:deliver`로 전달(PR)한다.
+- 병합 뒤 다음 Release부터는 CI가 올린 뒤 이 Mac에서 서명을 덧붙인다(`docs/setup.md` Release 4).
+- 비밀 키(`~/.config/agent-browser/update-signing-key.pem`)를 안전한 곳에 백업한다.
+
+| 기준 | 판정 | 증거 |
+|---|---|---|
+| H1 퓨즈 | PASS | 검증자 3명이 같은 판정. `electron-fuses read`: RunAsNode Enabled, CookieEncryption·NodeOptions·NodeCliInspect Disabled. `test:dist` 20/20(f97469c·c5192b8) |
+| H4 디버거 막기 | PASS | `tests/dist/hardening.spec.ts` H4 2건 통과. 검증자가 처리기 유무로 9229가 열리고 막히는 것을 직접 재현했다. 붙이기 A1~A6 통과 |
+| H5 업데이트 서명 | PASS | `tests/e2e/update.spec.ts` 18/18(서명 없으면 알리지 않음, 오류 넷, U2 경로 전제). 단위 `updateSignature`·`update` 통과. 실제 키 확인: 맞는 파일 true, 1바이트 바뀐 파일 false |
+| H6 릴리스 절차 | PASS | `scripts/release-docs.test.ts` 16/16, `update-signing.test.ts` 통과. CI 지문, `--sha256` 대조, 같은 버전 금지, 초안 지우기 안내 |
+| 막을 것·알려진 한계 표 | 어긋남 없음 | 검증자 3명 |
+| `npm run lint` | 종료 0 | 매 회차 |
+| `npm test` | 단위 401, E2E 171~172/173 | 실패는 둘 다 이번 변경과 무관하다. 녹화 시험의 FileHandle 오류(원래 있던 것)와 follow F1·F2 흔들림. 3회차의 update-mac 시간 초과와 녹화 R6은 동시 실행 부하 때문이다(아래) |
+| 쿠키 암호화(H2·H3) | 범위 밖 | 사람 결정으로 K6으로 옮김 |
+
+- 사람이 확인할 것: 다음 실제 Release에서 CI 지문 → 서명 → 업데이트가 끝까지 되는지(실제 GitHub Release와 회사 PC 업데이트는 이 검증에서 돌리지 못했다).
+
 ## 수행 쪽 기록 (검증자 판정이 아니다)
 ### 자체 검사 1: /code-review 2회
 - 1회차: "옛 버전으로 되돌리기"를 막았다. 서명에 버전을 묶었고 시험을 먼저 썼다.
@@ -66,3 +86,6 @@
 | 확인한 뒤 설치 스크립트가 같은 경로를 다시 읽는다(같은 사용자의 바꿔치기) | 알려진 한계(같은 사용자 권한)와 같은 종류. 설치 스크립트에 지문을 넘겨 다시 확인하게 할 수 있다 |
 | 받다 끊긴 dmg가 다음 업데이트 때까지 남는다 | 이번 변경 전부터 있었다 |
 | 녹화 단위 시험(`recording.test.ts`)에서 Node 26이 "FileHandle이 GC로 닫힘" 오류를 낸다. 시험은 모두 통과하지만 `npm test` 종료 코드가 1이 된다 | 이번 변경 전부터 있었다(녹화 파일은 이 브랜치에서 바뀌지 않음). 쓰기 실패 길에서 파일 핸들을 닫지 않는 것으로 보인다(앱의 Electron Node에서는 경고). 따로 고친다 |
+| 녹화 단위 시험 FileHandle 오류, follow F1·F2 흔들림 | 이번 변경 전부터 있었다. `npm test` 종료 코드를 1로 만든다 |
+| 메뉴 "업데이트 확인…"이 서명 전 새 버전을 "최신"이라고 답한다 | 문구를 따로 둘지 정한다 |
+| 서명 스크립트 인자 순서가 고정이다 | `parseArgs`로 바꿀 수 있다 |
