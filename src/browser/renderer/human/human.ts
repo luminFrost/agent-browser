@@ -47,7 +47,23 @@ interface Window {
   });
   back.addEventListener('click', () => api.command({ cmd: 'back' }));
   forward.addEventListener('click', () => api.command({ cmd: 'forward' }));
-  reload.addEventListener('click', () => api.command({ cmd: 'reload' }));
+  // 로딩 중이면 같은 버튼이 멈추기(✕, Esc)다(작업 20261202-shortcuts K2)
+  let activeLoading = false;
+  reload.addEventListener('click', () => api.command(activeLoading ? { cmd: 'stop' } : { cmd: 'reload' }));
+  // 주소창에서 Enter로 연 뒤처럼 키보드 포커스가 이 화면에 있을 때도 로딩 중 Esc는 멈춘다(K2, 검증 1회차).
+  // 주소창·찾기·이름 칸이 Esc를 먼저 쓰면(preventDefault) 그 칸의 동작만 한다. 한글 조합 중 Esc는 건드리지 않는다
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || !activeLoading) return;
+    api.command({ cmd: 'stop' });
+  });
+  // 주소창 Esc: 쓰던 글을 지금 탭 주소로 되돌린다(Safari와 같다, K3)
+  let shownAddress = '';
+  address.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.isComposing) return; // 한글 조합 취소의 Esc는 쓰던 글을 지우지 않는다
+    e.preventDefault();
+    address.value = shownAddress;
+    address.blur();
+  });
   newTab.addEventListener('click', () => api.command({ cmd: 'newTab' }));
   api.onFocusAddress(() => { if (address.readOnly) return; address.focus(); address.select(); });
   // 이 화면 크기 = 창 내용 크기. resize 이벤트 없이 바뀌는 때(Linux 메뉴 막대)가 있어 여기서 알린다(ADR-0009)
@@ -116,8 +132,13 @@ interface Window {
       return el;
     }));
     const active = s.tabs.find((t) => t.id === s.activeId);
-    if (switched || viewing !== null || document.activeElement !== address) address.value = active?.url ?? '';
+    shownAddress = active?.url ?? '';
+    if (switched || viewing !== null || document.activeElement !== address) address.value = shownAddress;
     loading.hidden = !active?.loading;
+    // 세션을 보는 중에는 읽기 전용이라 멈출 수 없다. ✕를 보이지 않는다(자체 리뷰 지적)
+    activeLoading = viewing === null && active?.loading === true;
+    reload.textContent = activeLoading ? '✕' : '↻';
+    reload.title = activeLoading ? '멈추기 (Esc)' : '새로고침 (⌘R)';
     back.disabled = !s.canGoBack;
     forward.disabled = !s.canGoForward;
     activeUrl = viewing === null ? (active?.url ?? '') : '';

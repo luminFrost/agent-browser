@@ -81,5 +81,7 @@ test('사이트의 권한 요청(알림·위치·카메라)은 거부된다', as
 test('Q5: 앱 메뉴에 다시 로드·개발자 도구가 없고, 편집(복사·붙여넣기)과 종료는 있다', async () => {
   const { roles } = await app.request({ type: 'menu' }, 'menu');
   for (const r of ['reload', 'forcereload', 'toggledevtools']) expect(roles).not.toContain(r);
-  for (const r of ['copy', 'paste', 'cut', 'selectall', 'undo', 'quit']) expect(roles).toContain(r);
+  for (const r of ['copy', 'paste', 'cut', 'selectall', 'undo']) expect(roles).toContain(r);
+  // 종료는 Electron 기본 역할 대신 묻기를 거치는 우리 항목(작업 20261202-shortcuts K7)
+  expect((await app.request({ type: 'menuItem', id: 'quit' }, 'menuItem')).label).toMatch(/종료$/);
 });

@@ -20,6 +20,8 @@ export type HumanCommand =
   | { cmd: 'back' }
   | { cmd: 'forward' }
   | { cmd: 'reload' }
+  /** 로딩 멈추기(작업 20261202-shortcuts K2) */
+  | { cmd: 'stop' }
   | { cmd: 'newTab' }
   | { cmd: 'activate'; id: number }
   | { cmd: 'close'; id: number }
