@@ -105,13 +105,15 @@ dmg는 GitHub Actions의 macOS(arm64) 러너가 만든다(`.github/workflows/rel
 2. 둘 중 하나로 실행한다.
    - 태그: `git tag v<버전> && git push origin v<버전>` (태그와 `package.json` 버전이 다르면 CI가 멈춘다)
    - 수동: GitHub의 Actions → release → Run workflow (그 버전으로 태그를 만든다)
-3. 같은 버전으로 다시 실행하면 그 Release의 파일을 바꿔 올린다. dmg가 바뀌므로 4의 서명을 다시 해 `.sig`도 바꿔 올린다(옛 서명이 남으면 모든 앱의 업데이트가 "서명이 맞지 않아"로 실패한다).
-4. **업데이트 서명을 덧붙인다(이 Mac에서, 사람이 한다. ADR-0013).** 앱 안 업데이트는 dmg의 서명을 확인한 뒤에만 설치한다. 서명을 덧붙이기 전에는 앱이 그 업데이트를 설치하지 않는다("서명이 없어 설치하지 않았습니다"). CI가 Release를 올린 뒤:
+3. 같은 버전으로 다시 실행하면 그 Release의 파일을 바꿔 올린다. dmg가 바뀌므로 워크플로가 옛 `.sig`를 지운다. 4의 서명을 다시 해 올린다(그 전까지 앱은 그 버전을 알리지 않는다).
+4. **업데이트 서명을 덧붙인다(이 Mac에서, 사람이 한다. ADR-0013).** 앱 안 업데이트는 dmg의 서명을 확인한 뒤에만 설치한다. 서명을 덧붙이기 전에는 앱이 그 업데이트를 알리지 않는다(이미 알린 뒤 서명이 지워졌으면 눌러도 "서명이 없어 설치하지 않았습니다"). CI가 Release를 올린 뒤:
    ```bash
    rm -rf /tmp/agent-browser-sign && mkdir -p /tmp/agent-browser-sign
    gh release download v<버전> --repo luminFrost/agent-browser --dir /tmp/agent-browser-sign -p 'Agent-Browser-*-arm64.dmg'
-   # CI가 그 dmg를 만들 때 실행 기록에 남긴 지문(dmg SHA-256). Release를 올린 그 실행인지 Actions 화면에서도 확인한다
-   RUN_ID=$(gh run list --repo luminFrost/agent-browser --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+   # CI가 그 dmg를 만들 때 실행 기록에 남긴 지문(dmg SHA-256). 그 버전 태그의 커밋에서 성공한 실행만 고른다(가장 최근 실행이 아니다)
+   TAG_SHA=$(gh api repos/luminFrost/agent-browser/commits/v<버전> --jq .sha)
+   RUN_ID=$(gh run list --repo luminFrost/agent-browser --workflow release.yml --commit "$TAG_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+   echo "태그 커밋 $TAG_SHA, 실행 $RUN_ID"   # Actions 화면의 그 실행과 같은지 눈으로도 본다
    CI_SHA=$(gh run view "$RUN_ID" --repo luminFrost/agent-browser --log | grep -oE 'dmg SHA-256: [0-9a-f]{64}' | head -1 | cut -d' ' -f3)
    node scripts/update-signing.mjs sign /tmp/agent-browser-sign/Agent-Browser-<버전>-arm64.dmg --sha256 "$CI_SHA"
    gh release upload v<버전> --repo luminFrost/agent-browser /tmp/agent-browser-sign/Agent-Browser-<버전>-arm64.dmg.sig --clobber

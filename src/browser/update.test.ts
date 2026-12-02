@@ -36,15 +36,15 @@ describe('Release 주소 (하드코딩하지 않고 package.json repository에�
 });
 
 describe('Release 응답 해석', () => {
-  it('지금보다 높고 그 버전 dmg가 있으면 업데이트 정보', () => {
-    expect(parseRelease(release('v9.9.9', ['Agent-Browser-9.9.9-arm64.dmg', 'install-mac.sh']), '0.2.4')).toEqual({
-      version: '9.9.9', dmgName: 'Agent-Browser-9.9.9-arm64.dmg', dmgUrl: 'https://dl/Agent-Browser-9.9.9-arm64.dmg', pageUrl: 'https://github.com/o/r/releases/tag/v9.9.9',
+  it('지금보다 높고 그 버전 dmg와 서명 파일이 있으면 업데이트 정보', () => {
+    expect(parseRelease(release('v9.9.9', ['Agent-Browser-9.9.9-arm64.dmg', 'Agent-Browser-9.9.9-arm64.dmg.sig', 'install-mac.sh']), '0.2.4')).toEqual({
+      version: '9.9.9', dmgName: 'Agent-Browser-9.9.9-arm64.dmg', dmgUrl: 'https://dl/Agent-Browser-9.9.9-arm64.dmg',
+      sigUrl: 'https://dl/Agent-Browser-9.9.9-arm64.dmg.sig', pageUrl: 'https://github.com/o/r/releases/tag/v9.9.9',
     });
   });
-  it('그 버전 서명 파일(<dmg>.sig)이 있으면 그 주소도 준다(작업 20261202-hardening H5)', () => {
-    expect(parseRelease(release('v9.9.9', ['Agent-Browser-9.9.9-arm64.dmg', 'Agent-Browser-9.9.9-arm64.dmg.sig']), '0.2.4')?.sigUrl)
-      .toBe('https://dl/Agent-Browser-9.9.9-arm64.dmg.sig');
-    expect(parseRelease(release('v9.9.9', ['Agent-Browser-9.9.9-arm64.dmg', 'Agent-Browser-9.9.8-arm64.dmg.sig']), '0.2.4')?.sigUrl).toBeUndefined();
+  it('그 버전 서명 파일(<dmg>.sig)이 아직 없으면 알리지 않는다(사람이 서명을 덧붙이기 전, 작업 20261202-hardening H5)', () => {
+    expect(parseRelease(release('v9.9.9', ['Agent-Browser-9.9.9-arm64.dmg']), '0.2.4')).toBeUndefined();
+    expect(parseRelease(release('v9.9.9', ['Agent-Browser-9.9.9-arm64.dmg', 'Agent-Browser-9.9.8-arm64.dmg.sig']), '0.2.4')).toBeUndefined();
   });
   it('같거나 낮으면 없음', () => {
     expect(parseRelease(release('v0.2.4', ['Agent-Browser-0.2.4-arm64.dmg']), '0.2.4')).toBeUndefined();
@@ -60,7 +60,7 @@ describe('Release 응답 해석', () => {
 
 describe('묻기', () => {
   it('응답을 해석해 돌려주고, 실패(HTTP 오류·JSON 아님·연결 실패)는 없음', async () => {
-    const ok = async () => new Response(JSON.stringify(release('v9.9.9', ['Agent-Browser-9.9.9-arm64.dmg'])), { status: 200 });
+    const ok = async () => new Response(JSON.stringify(release('v9.9.9', ['Agent-Browser-9.9.9-arm64.dmg', 'Agent-Browser-9.9.9-arm64.dmg.sig'])), { status: 200 });
     expect((await checkForUpdate('http://x', '0.2.4', ok))?.version).toBe('9.9.9');
     expect(await checkForUpdate('http://x', '0.2.4', async () => new Response('nope', { status: 500 }))).toBeUndefined();
     expect(await checkForUpdate('http://x', '0.2.4', async () => new Response('<html>', { status: 200 }))).toBeUndefined();

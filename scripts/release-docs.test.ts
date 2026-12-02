@@ -140,10 +140,22 @@ describe('업데이트 서명 절차 (H6)', () => {
     expect(workflow).toContain('GITHUB_STEP_SUMMARY');
     expect(workflow).toContain('dmg SHA-256');
     expect(section).toMatch(/node scripts\/update-signing\.mjs sign [^\n]*--sha256/);
+    // 지문은 그 버전 태그 커밋에서 성공한 실행의 것이어야 한다(가장 최근 실행이 아니다, 검증 1회차 지적)
+    expect(section).toMatch(/gh run list [^\n]*--commit "\$TAG_SHA"[^\n]*--status success/);
+    expect(section).toMatch(/TAG_SHA=\$\(gh api repos\/luminFrost\/agent-browser\/commits\/v<버전>/);
     expect(section).toContain('dmg SHA-256');
   });
 
-  it('서명을 덧붙이기 전에는 앱이 그 업데이트를 설치하지 않는다는 안내가 있다', () => {
-    expect(section).toMatch(/서명[^\n]*전에는[^\n]*설치하지 않는다/);
+  it('같은 버전으로 CI를 다시 돌리면 워크플로가 옛 서명 파일을 지운다(새 dmg와 옛 서명이 섞여 모든 업데이트가 실패하지 않게)', () => {
+    const upload = workflow.slice(workflow.indexOf('gh release upload'));
+    const del = workflow.indexOf('gh release delete-asset');
+    expect(del).toBeGreaterThan(0);
+    expect(del).toBeLessThan(workflow.indexOf('gh release upload'));
+    expect(workflow).toMatch(/gh release delete-asset "v\$VERSION" "Agent-Browser-\$VERSION-arm64\.dmg\.sig"/);
+    expect(upload).toBeTruthy();
+  });
+
+  it('서명을 덧붙이기 전에는 앱이 그 업데이트를 알리지도 설치하지도 않는다는 안내가 있다', () => {
+    expect(section).toMatch(/서명[^\n]*전에는[^\n]*알리지 않는다/);
   });
 });

@@ -34,17 +34,19 @@ let dmgStatus = 200;
 let dmgBody = DMG_BODY;
 /** /sig로 줄 서명 */
 let sigBody = signBody(DMG_BODY);
+/** /sig 응답 상태(알린 뒤 서명 파일이 사라진 경우) */
+let sigStatus = 200;
 /** dmg 응답을 늦추는 시간(받는 중 문구를 보기 위해) */
 let dmgDelayMs = 0;
 const saved = { ...process.env };
 
 test.beforeEach(async () => {
-  hits = []; dmgStatus = 200; dmgDelayMs = 0; dmgBody = DMG_BODY; sigBody = signBody(DMG_BODY);
+  hits = []; dmgStatus = 200; dmgDelayMs = 0; dmgBody = DMG_BODY; sigBody = signBody(DMG_BODY); sigStatus = 200;
   server = createServer((req, res) => {
     hits.push(`${req.method} ${req.url}`);
     if (req.url === '/latest') { res.statusCode = latest.status; res.setHeader('content-type', 'application/json'); return res.end(latest.body); }
     if (req.url === '/dmg') { res.statusCode = dmgStatus; setTimeout(() => res.end(dmgStatus === 200 ? dmgBody : 'nope'), dmgDelayMs); return; }
-    if (req.url === '/sig') return res.end(sigBody);
+    if (req.url === '/sig') { res.statusCode = sigStatus; return res.end(sigStatus === 200 ? sigBody : 'nope'); }
     res.statusCode = 404; res.end();
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -98,6 +100,8 @@ for (const [name, resp] of [
   ['HTTP 오류', () => ({ status: 500, body: '{}' })],
   ['JSON 아님', () => ({ status: 200, body: '<html>' })],
   ['그 버전 dmg 없음', () => ({ status: 200, body: release('v9.9.9', 'Agent-Browser-9.9.8-arm64.dmg') })],
+  // 작업 20261202-hardening H5: CI가 올렸지만 사람이 아직 서명을 덧붙이지 않았다
+  ['서명 파일이 아직 없음', () => ({ status: 200, body: release('v9.9.9', undefined, false) })],
 ] as const) {
   test(`U1: ${name}이면 아무것도 보이지 않고 앱은 그대로다`, async () => {
     latest = resp();
@@ -142,6 +146,8 @@ test('U2: 업데이트를 누르면 dmg를 받아 설치 스크립트에 넘기�
   await waitFor(async () => existsSync(inst.out) && readFileSync(inst.out, 'utf8').includes(DMG_BODY), '설치 스크립트 실행');
   const [dmg, appPath, gotPid] = readFileSync(inst.out, 'utf8').split('\n');
   expect(dmg).toMatch(/Agent-Browser-9\.9\.9-arm64\.dmg$/);
+  // H5 시험이 "받은 dmg를 지운다"를 보는 경로가 앱이 실제로 받는 경로와 같다(전제, 검증 1회차 지적)
+  expect(dmg).toBe(join(tmpdir(), UPDATE_DOWNLOAD_DIR, 'Agent-Browser-9.9.9-arm64.dmg'));
   expect(appPath).toBe(appBundlePath(electronPath as unknown as string));
   expect(Number(gotPid)).toBe(pid);
   expect(hits).toContain('GET /dmg');
@@ -166,7 +172,7 @@ test('U2: dmg 받기가 실패하면 실패 문구와 다시 누를 버튼이 �
 const INSTALLER_SPAWN_GRACE_MS = 1000;
 // 작업 20261202-hardening H5: 서명이 없거나 틀리거나 dmg가 바뀌면 설치하지 않는다(ADR-0013)
 const H5_CASES = [
-  { name: '서명 파일이 Release에 없음', setup: () => { latest = { status: 200, body: release('v9.9.9', undefined, false) }; }, reason: '서명이 없어', downloads: false },
+  { name: '알린 뒤 서명 파일이 사라짐(같은 버전으로 CI를 다시 돌려 옛 서명을 지움)', setup: () => { sigStatus = 404; }, reason: '서명이 없어', downloads: false },
   { name: '다른 키의 서명(계정이 털려 가짜 dmg와 서명을 함께 올림)', setup: () => { sigBody = signBody(DMG_BODY, otherKey); }, reason: '서명이 맞지 않아', downloads: true },
   { name: '옛 버전에 서명한 dmg를 새 버전 이름으로 다시 올림(되돌리기)', setup: () => { sigBody = signBody(DMG_BODY, testKey, '0.3.0'); }, reason: '서명이 맞지 않아', downloads: true },
   { name: '받은 dmg가 1바이트 바뀜', setup: () => { dmgBody = DMG_BODY.replace('9.9.9', '9.9.8'); }, reason: '서명이 맞지 않아', downloads: true },
