@@ -12,7 +12,7 @@ import { SessionRegistry } from './sessions';
 import { Router } from './cdp/router';
 import { startSessionEndpoint, type BrowserVersion, type SessionEndpoint } from './cdp/endpoint';
 import type { SessionScope } from './cdp/scope';
-import { IDLE_SLEEP_MS, answerBlock, idleTickMs, planTick } from './sleep';
+import { IDLE_SLEEP_MS, Serial, answerBlock, idleFrom, idleTickMs, planTick } from './sleep';
 import type { BrowserReply, BrowserToLauncher, LauncherCommand } from '../shared/ipc';
 
 export interface StartOptions {
@@ -148,16 +148,10 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
    * 깨우기·잠재우기는 세션마다 한 번에 하나씩: 잠드는 중에 온 접속은 잠든 뒤 깨운다
    */
   /** blocked: 잠재우려다 막혔다(보는 중·허용 대기). 막힘이 풀릴 때까지 살필 때마다 다시 묻고, 풀린 때부터 다시 센다(S5) */
-  interface Life { scope: SessionScope; asleep: boolean; busy?: Promise<void>; sentActivity: number; blocked?: boolean }
+  interface Life { scope: SessionScope; asleep: boolean; queue: Serial; sentActivity: number; blocked?: boolean; idleSince: number }
   const life = new Map<string, Life>();
   const idleLimit = options.idleSleepMs ?? IDLE_SLEEP_MS;
-  /** 세션마다 차례로 돈다(앞 일이 실패해도 다음 일은 한다) */
-  const serial = (l: Life, work: () => Promise<void>): Promise<void> => {
-    const next = (l.busy ?? Promise.resolve()).catch(() => undefined).then(work);
-    l.busy = next.finally(() => { if (l.busy === tail) l.busy = undefined; });
-    const tail = l.busy;
-    return next;
-  };
+  const serial = (l: Life, work: () => Promise<void>): Promise<void> => l.queue.run(work);
   /** 에이전트가 접속했다: 잠든 세션이면 탭 묶음을 열고 첫 탭이 범위에 들어간 뒤 풀린다(S2) */
   const wake = (id: string): Promise<void> => {
     const l = life.get(id);
@@ -167,15 +161,17 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
       const created = await request({ type: 'createSession', sessionId: id, ...(labels.has(id) ? { label: labels.get(id) } : {}) }, 'sessionCreated');
       await added(id, created.targetId);
       l.asleep = false;
-      l.scope.lastActivity = Date.now();
+      l.scope.lastActivity = l.idleSince = Date.now();
     });
   };
   /** 세션을 잠재운다. 브라우저가 잠재워도 된다고 하면(보는 중·허용 대기가 아님) 탭이 닫히고, 에이전트 연결을 끊는다(S3·S5) */
-  const sleep = (id: string): Promise<void> => {
+  const sleep = (id: string, onlyIfIdle = false): Promise<void> => {
     const l = life.get(id);
     if (!l) return Promise.resolve();
     return serial(l, async () => {
       if (l.asleep || life.get(id) !== l) return;
+      // 쉬어서 잠재우는 길: 고른 뒤 차례를 기다리는 사이에 에이전트가 움직였으면 그만둔다
+      if (onlyIfIdle && Date.now() - idleFrom({ lastActivity: l.scope.lastActivity, idleSince: l.idleSince }) < idleLimit) return;
       const r = await request({ type: 'sleepSession', sessionId: id }, 'sleepResult');
       if (!r.slept) { blockAnswer(l, r.reason); return; } // 막힌 동안은 세지 않는다: 풀린 뒤부터 다시 센다
       l.asleep = true;
@@ -185,18 +181,18 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
   const blockAnswer = (l: Life, reason: string | undefined) => {
     const a = answerBlock(reason, Date.now());
     l.blocked = a.blocked;
-    l.scope.lastActivity = a.lastActivity;
+    l.idleSince = a.idleSince;
   };
   /** 쉬는 세션을 살펴 잠재우고, 바뀐 활동 시각을 패널에 알린다 */
   const idleTimer = setInterval(() => {
     const now = Date.now();
     const all = [...life.entries()];
     for (const [id, l] of all) {
-      if (l.asleep || l.busy || l.scope.lastActivity === l.sentActivity) continue;
+      if (l.asleep || l.queue.busy || l.scope.lastActivity === l.sentActivity) continue;
       l.sentActivity = l.scope.lastActivity;
       request({ type: 'sessionActivity', sessionId: id, at: l.sentActivity }, 'done').catch(() => undefined);
     }
-    const plan = planTick(all.map(([id, l]) => [id, { asleep: l.asleep, lastActivity: l.scope.lastActivity, blocked: l.blocked === true, busy: l.busy !== undefined }]), now, idleLimit);
+    const plan = planTick(all.map(([id, l]) => [id, { asleep: l.asleep, lastActivity: l.scope.lastActivity, idleSince: l.idleSince, blocked: l.blocked === true, busy: l.queue.busy }]), now, idleLimit);
     // 막혔던 세션: 아직 막혔는지 묻는다. 막혔으면 세기를 미루고, 풀렸으면 지금부터 센다
     for (const id of plan.recheck) {
       const l = life.get(id)!;
@@ -204,7 +200,7 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
         blockAnswer(l, (await request({ type: 'sleepSession', sessionId: id, onlyCheck: true }, 'sleepResult')).reason);
       }).catch(() => undefined);
     }
-    for (const id of plan.sleep) sleep(id).catch(() => undefined);
+    for (const id of plan.sleep) sleep(id, true).catch(() => undefined);
   }, idleTickMs(idleLimit));
   idleTimer.unref();
 
@@ -239,7 +235,7 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
         async agentInput(inputId, on) { await request({ type: 'agentInput', sessionId: id, inputId, on }, 'done'); },
       }, (method, reason) => options.onBlocked?.({ sessionId: id, method, reason }));
       let endpoint: SessionEndpoint | undefined;
-      const l: Life = { scope, asleep, sentActivity: 0 };
+      const l: Life = { scope, asleep, queue: new Serial(), sentActivity: 0, idleSince: Date.now() };
       try {
         if (asleep) {
           // 붙잡은 세션은 잠든 채 시작한다: 탭 없이 패널에만 보이고, 에이전트가 처음 접속하면 깨어난다(S1)

@@ -458,12 +458,12 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       bringHumanToFront();
       return { type: 'done' };
     case 'createSession': {
-      if (agents.has(m.sessionId)) return { type: 'error', message: `이미 있는 세션: ${m.sessionId}` };
+      // 이미 깨어 있으면 같은 첫 탭으로 답한다: 앞 깨우기가 런처 쪽에서 시간 초과로 실패해 다시 깨우는 경우(작업 20261203-session-sleep S2)
+      const existing = agents.get(m.sessionId);
+      if (existing) return { type: 'sessionCreated', sessionId: m.sessionId, targetId: await existing.ready };
       if (!human || human.win.isDestroyed()) return { type: 'error', message: '사람 창이 없다' };
       // 잠든 세션을 깨울 때는 이름(사람이 바꾼 것 포함)을 그대로 둔다
       if (m.label !== undefined && !sleeping.has(m.sessionId)) labels.set(m.sessionId, m.label);
-      if (!sleeping.delete(m.sessionId)) order.push(m.sessionId);
-      activity.set(m.sessionId, Date.now());
       const host = human;
       // 세션마다 창을 띄우지 않고 사람 창 안에 탭 묶음을 둔다(spec-embedded-sessions, ADR-0009)
       const agent = createAgentSession(m.sessionId, host.win, CONTENT_AREA, {
@@ -490,6 +490,9 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
         humanRightClick: (sessionId, contents, x, y) => host.sessionRightClick(sessionId, contents, x, y),
       });
       agents.set(m.sessionId, agent);
+      // 탭 묶음을 만든 뒤에 잠듦에서 뺀다(만들다 실패하면 잠든 줄이 그대로 남게)
+      if (!sleeping.delete(m.sessionId)) order.push(m.sessionId);
+      activity.set(m.sessionId, Date.now());
       host.addSession(m.sessionId, agent.tabs);
       refreshPanel();
       const targetId = await agent.ready; // 첫 탭의 tabAdded가 sessionCreated보다 먼저 가게 한다

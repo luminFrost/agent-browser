@@ -112,6 +112,16 @@ test('S2: 처음 접속하면 깨어나 탭 1개가 생기고 명령이 된다. 
   await waitFor(async () => (await pages(c1))[0]?.url === `${server.base}/a`, '이동');
 });
 
+test('S2: 깨우기를 다시 보내도(앞 깨우기가 시간 초과로 실패한 뒤 등) 탭 묶음이 하나뿐이고 같은 첫 탭으로 답한다', async () => {
+  app = await launch({ idleSleepMs: 60_000 });
+  const { info } = await hold();
+  await waitAsleep(info.id, true);
+  const first = await app.request({ type: 'createSession', sessionId: info.id }, 'sessionCreated');
+  const again = await app.request({ type: 'createSession', sessionId: info.id }, 'sessionCreated');
+  expect(again.targetId).toBe(first.targetId);
+  expect((await waitAsleep(info.id, false)).tabs).toBe(1);
+});
+
 test('S3: 명령이 계속 오면 잠들지 않고, 기준 시간 동안 없으면 탭이 닫히고 연결이 끊기며 잠든다', async () => {
   app = await launch({ idleSleepMs: SHORT_IDLE_MS });
   const { info } = await hold();

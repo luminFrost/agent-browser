@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { IDLE_SLEEP_MS, answerBlock, dueForSleep, idleTickMs, planTick, type IdleState } from './sleep';
+import { IDLE_SLEEP_MS, Serial, answerBlock, dueForSleep, idleTickMs, planTick, type IdleState } from './sleep';
 
 describe('쉬는 세션 고르기 (작업 20261203-session-sleep S3)', () => {
   const limit = 1_000;
@@ -19,7 +19,7 @@ describe('쉬는 세션 고르기 (작업 20261203-session-sleep S3)', () => {
     expect(dueForSleep([{ id: 'a', asleep: false, lastActivity: 9_999 }], 10_000, limit)).toEqual([]);
   });
   it('S5: 막힌 세션은 막힌 동안 살필 때마다 다시 묻기만 하고 잠재우지 않으며, 풀린 때부터 기준 시간 뒤에 잠든다', () => {
-    const s: IdleState & { busy: boolean } = { asleep: false, lastActivity: 0, blocked: false, busy: false };
+    const s: IdleState & { busy: boolean } = { asleep: false, lastActivity: 0, idleSince: 0, blocked: false, busy: false };
     const tick = 250;
     // 기준 시간이 지나 잠재우려 했으나 보는 중이라 막혔다
     expect(planTick([['a', s]], limit, limit)).toEqual({ recheck: [], sleep: ['a'] });
@@ -42,10 +42,37 @@ describe('쉬는 세션 고르기 (작업 20261203-session-sleep S3)', () => {
   });
   it('허용 대기도 막힘이고, 없는 세션(none)은 막힘이 아니다', () => {
     expect(answerBlock('approval', 5).blocked).toBe(true);
-    expect(answerBlock('none', 5)).toEqual({ blocked: false, lastActivity: 5 });
+    expect(answerBlock('none', 5)).toEqual({ blocked: false, idleSince: 5 });
+  });
+  it('S6: 막힘 답은 세기 기준(idleSince)만 미루고 마지막 에이전트 활동 시각(lastActivity)은 바꾸지 않는다', () => {
+    const s: IdleState & { busy: boolean } = { asleep: false, lastActivity: 100, idleSince: 100, blocked: false, busy: false };
+    Object.assign(s, answerBlock('viewing', 5_000));
+    expect(s.lastActivity).toBe(100);
+    expect(planTick([['a', s]], 5_000 + limit - 1, limit)).toEqual({ recheck: ['a'], sleep: [] });
+    Object.assign(s, answerBlock(undefined, 6_000));
+    expect(planTick([['a', s]], 6_000 + limit - 1, limit).sleep).toEqual([]);
+    expect(planTick([['a', s]], 6_000 + limit, limit).sleep).toEqual(['a']);
+  });
+  it('세션마다 차례로: 앞 일이 실패해도 처리되지 않은 거부를 남기지 않고 다음 일을 한다(런처가 죽지 않게)', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const q = new Serial();
+      const order: string[] = [];
+      const first = q.run(async () => { order.push('1'); throw new Error('깨우기 실패'); });
+      const second = q.run(async () => { order.push('2'); });
+      expect(q.busy).toBe(true);
+      await expect(first).rejects.toThrow('깨우기 실패');
+      await second;
+      await new Promise((r) => setTimeout(r, 20));
+      expect(order).toEqual(['1', '2']);
+      expect(q.busy).toBe(false);
+      expect(unhandled).toEqual([]);
+    } finally { process.off('unhandledRejection', onUnhandled); }
   });
   it('일하는 중(busy)이거나 잠든 세션은 다시 묻지도 잠재우지도 않는다', () => {
-    expect(planTick([['a', { asleep: false, lastActivity: 0, blocked: true, busy: true }], ['b', { asleep: true, lastActivity: 0, blocked: true, busy: false }]], 10_000, limit)).toEqual({ recheck: [], sleep: [] });
+    expect(planTick([['a', { asleep: false, lastActivity: 0, idleSince: 0, blocked: true, busy: true }], ['b', { asleep: true, lastActivity: 0, idleSince: 0, blocked: true, busy: false }]], 10_000, limit)).toEqual({ recheck: [], sleep: [] });
   });
   it('살펴보는 간격은 기준의 1/4이되 1분을 넘지 않고 50ms보다 짧지 않다', () => {
     expect(idleTickMs(IDLE_SLEEP_MS)).toBe(60_000);
