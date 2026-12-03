@@ -80,7 +80,7 @@ defaults read "/Applications/Agent Browser.app/Contents/Info" CFBundleShortVersi
 2. 새 Release의 dmg로 2번을 다시 한다(덮어쓰기). 로그인 정보는 그대로 남는다.
 3. MCP는 다시 등록하지 않아도 된다(경로가 같다). Claude Code에서 `/mcp`로 다시 연결한다.
 
-> 업데이트한 뒤 Mac에서만 볼 수 있는 동작(최소화·Cmd+H, 다른 앱 포커스, 승인 알림)은 [`docs/verify/20261203-company-pc-check-0.4.0.md`](docs/verify/20261203-company-pc-check-0.4.0.md) 확인표로 확인한다.
+> 업데이트한 뒤 Mac에서만 볼 수 있는 동작(최소화·Cmd+H, 다른 앱 포커스, 승인 알림)은 [`docs/verify/20261203-company-pc-check-0.5.0.md`](docs/verify/20261203-company-pc-check-0.5.0.md) 확인표로 확인한다.
 
 > **v0.2.4부터는 앱이 알려 준다.** 앱을 켤 때와 1시간마다 최신 Release를 확인해(v0.2.6부터 메뉴 **Agent Browser > 업데이트 확인…**으로 바로 확인할 수도 있다), 새 버전이면 패널 맨 위에 "새 버전 x.y.z"와 **업데이트** 버튼을 보인다. 누르면 dmg를 받아 서명을 확인한 뒤(서명 확인이 들어간 다음 버전부터. 서명이 없거나 맞지 않으면 설치하지 않는다) 같은 자리의 앱을 바꾸고 다시 켠다(에이전트 세션은 끊기니 Claude Code에서 `/mcp`로 다시 연결). 회사망이 GitHub를 막으면 줄이 안 보일 뿐 앱은 그대로다. 끄려면 앱을 끄고 `~/Library/Application Support/agent-browser/settings.json`에 `"updateCheck": false`를 넣는다(ADR-0010).
 >
