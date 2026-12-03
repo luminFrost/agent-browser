@@ -24,11 +24,16 @@ export function asksOf(permission: string, mediaTypes: readonly string[] | undef
   return kinds.every((k): k is AskKind => k !== undefined) ? [...new Set(kinds)] : undefined;
 }
 
-/** 사람이 고른 답을 사이트(origin)·권한마다 앱을 끌 때까지 기억한다. 디스크에 쓰지 않는다(사람 결정 2026-12-03) */
+/**
+ * 사람이 고른 답을 사이트(origin)·권한마다 앱을 끌 때까지 기억한다. 디스크에 쓰지 않는다(사람 결정 2026-12-03).
+ * 화면 공유는 기억하지 않고 매번 묻는다: 고르기 창이 없는 OS에서는 허용이 곧 화면 전체라, 한 번 허용한 사이트가 다시 묻지 않고 화면을 가져가지 않게
+ * (크롬도 기억하지 않는다. 자체 검토 1회차)
+ */
+const NOT_REMEMBERED: ReadonlySet<AskKind> = new Set(['display']);
 export class PermissionMemory {
   private readonly answers = new Map<string, boolean>();
   answer(origin: string, asks: readonly AskKind[], allow: boolean): void {
-    for (const k of asks) this.answers.set(`${origin}|${k}`, allow);
+    for (const k of asks) if (!NOT_REMEMBERED.has(k)) this.answers.set(`${origin}|${k}`, allow);
   }
   get(origin: string, kind: AskKind): boolean | undefined { return this.answers.get(`${origin}|${kind}`); }
 }

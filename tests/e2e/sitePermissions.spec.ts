@@ -257,3 +257,38 @@ test('P4: 사람 탭의 전체 화면은 곧바로 되고 그 탭이 창 전체�
   const after = await waitFor(async () => { const s = await shown(app); return s.htmlFullscreen === undefined && !s.windowFullScreen && s.content.width === before.content.width && s.content.height === before.content.height ? s : undefined; }, '창이 원래 크기', 10_000);
   expect(after.viewBounds).toEqual(before.viewBounds);
 });
+
+/** 내 탭을 전체 화면으로 하고 창이 다 커질 때까지 기다린다 */
+async function enterFullscreen(h: string) {
+  expect(await page<string>(h, `document.documentElement.requestFullscreen().then(() => 'granted', (e) => 'err:' + e.name)`)).toBe('granted');
+  await waitFor(async () => {
+    const s = await shown(app);
+    return (process.platform !== 'darwin' || s.windowFullScreen) && s.htmlFullscreen !== undefined && s.viewBounds?.y === 0 ? s : undefined;
+  }, '탭이 창 전체를 덮음');
+  await new Promise((r) => setTimeout(r, FULLSCREEN_SETTLE_MS));
+}
+const outOfFullscreen = (what: string) =>
+  waitFor(async () => { const s = await shown(app); return s.htmlFullscreen === undefined && s.viewBounds !== undefined && s.viewBounds.y > 0 ? s : undefined; }, what, 10_000);
+
+// 자체 검토 1회차: 전체 화면 탭은 창 전체를 덮어 띠·승인 패널을 가린다. 답할 화면이 보이게 전체 화면을 나간다
+test('P2: 전체 화면인 내 탭이 마이크를 요청하면 전체 화면을 나가 띠를 보인다', async () => {
+  app = await launch({ hidden: false });
+  const h = await humanTab(`${server.base}/a`);
+  await enterFullscreen(h);
+  await start(h, 'mic', REQUESTS.mic);
+  await outOfFullscreen('전체 화면을 나감');
+  await barShown('띠가 보임');
+  await answer('allow');
+  expect(await settled(h, 'mic')).toMatch(/^granted@/);
+});
+
+test('전체 화면인 내 탭을 보는 동안 에이전트의 폼 허용 요청이 오면 전체 화면을 나가 승인 패널이 보인다', async () => {
+  app = await launch({ hidden: false });
+  const h = await humanTab(`${server.base}/a`);
+  const p = await agentPage();
+  await p.goto(`${server.base}/form`);
+  await enterFullscreen(h);
+  await p.evaluate(() => setTimeout(() => (document.querySelector('#submit') as HTMLButtonElement).click(), 0));
+  await outOfFullscreen('전체 화면을 나감');
+  await waitFor(async () => (await ui<boolean>(`!document.querySelector('#approvals-section').hidden && document.querySelectorAll('#approvals .approval').length === 1`)), '승인 요청이 보임');
+});

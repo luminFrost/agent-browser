@@ -51,6 +51,14 @@ describe('decideRequest: 요청 처리기', () => {
     expect(decideRequest({ permission: 'media', isHuman: true, mediaTypes: ['audio', 'video'] }, O, m)).toEqual({ kind: 'deny' });
     expect(decideRequest({ permission: 'media', isHuman: true, mediaTypes: ['audio'] }, O, m)).toEqual({ kind: 'allow' });
   });
+  it('화면 공유는 기억하지 않고 매번 묻는다(고르기 창이 없으면 화면 전체가 묻지 않고 넘어가므로, 자체 검토 1회차)', () => {
+    const m = fresh();
+    m.answer(O, ['display'], true);
+    expect(decideRequest({ permission: 'display-capture', isHuman: true, mediaTypes: ['video'] }, O, m)).toEqual({ kind: 'ask', asks: ['display'] });
+    m.answer(O, ['microphone', 'display'], true);
+    expect(m.get(O, 'microphone')).toBe(true);
+    expect(m.get(O, 'display')).toBeUndefined();
+  });
   it('P3 기억은 사이트(origin)마다 따로다', () => {
     const m = fresh();
     m.answer(O, ['microphone'], true);

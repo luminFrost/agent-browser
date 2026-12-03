@@ -300,7 +300,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   };
   const checkPageFullscreen = () => {
     if (!pageFullscreen) return;
-    if (pageFullscreen.isDestroyed()) return leavePageFullscreen(pageFullscreen);
+    // restack 안에서 다시 배치하지 않게(배치 → restack 되부름) 한 박자 미룬다(자체 검토 1회차)
+    if (pageFullscreen.isDestroyed()) { const gone = pageFullscreen; setImmediate(() => leavePageFullscreen(gone)); return; }
     if (viewing !== null || tabs.shownContentsId() !== pageFullscreen.id) exitPage(pageFullscreen);
   };
 
@@ -656,6 +657,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   const holdForApproval = () => viewing !== null && lastApprovals.some((a) => a.sessionId === viewing);
   const showApprovals = (approvals: ApprovalView[]) => {
     lastApprovals = approvals;
+    // 전체 화면인 내 탭은 승인 패널을 덮는다. 답하지 못한 채 시간이 지나지 않게 나간다(자체 검토 1회차)
+    if (approvals.length > 0 && pageFullscreen) exitPage(pageFullscreen);
     if (!win.isDestroyed()) win.webContents.send('human:approvals', approvals);
   };
   let lastRecording: RecordingShown | null = null;
@@ -741,7 +744,11 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       return { view: 'session', sessionId: viewing, contentsId: sessions.get(viewing)?.shownContentsId(), exposed, content, focusedContentsId: effective, focusedUi, windowFocused: win.isFocused(), offscreenFocusCount, ...extra };
     },
     restack,
-    permissionChanged: sendToolbar,
+    permissionChanged: () => {
+      // 전체 화면인 탭이 권한을 물으면 띠가 덮여 답할 수 없다. 나가서 띠를 보인다(자체 검토 1회차)
+      if (pageFullscreen && events.permissionPrompt?.(pageFullscreen.id)) exitPage(pageFullscreen);
+      sendToolbar();
+    },
     tabFocused,
     sessionRightClick,
     recordTarget,
