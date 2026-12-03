@@ -20,6 +20,8 @@ import type { RecordingShown } from './recording';
 /** 어두운 모드 탭 막대 색(Chrome Google Grey 900). human.css의 --frame 어두운 값과 같다 */
 export const DARK_FRAME_COLOR = '#202124';
 
+/** 전체 화면 나가기를 부르는 따로 된 실행 공간 번호(페이지의 main world가 아닌 아무 번호, 작업 20261203-site-permissions) */
+const EXIT_FULLSCREEN_WORLD_ID = 1_001;
 /** 탭 막대 + 주소창 줄 + 북마크 막대 높이(px). renderer/human/human.css의 --toolbar-height와 같아야 한다 */
 const TOOLBAR_HEIGHT = 118;
 /** 지켜보기 패널 너비(px). renderer/human/human.css의 --panel-width와 같아야 한다 */
@@ -285,11 +287,14 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
    * (Electron. 그 뒤 페이지에 나가라고 해도 끝나지 않는다). 그보다 늦게 누른 Esc는 정상이다
    */
   let pageFullscreen: Electron.WebContents | null = null;
+  /** 페이지가 exitFullscreen을 바꿔치기해도 나가게, 페이지 스크립트가 손댈 수 없는 따로 된 실행 공간에서 부른다(자체 검토 2회차) */
   const exitPage = (contents: Electron.WebContents) => {
-    if (!contents.isDestroyed()) contents.executeJavaScript('document.fullscreenElement && document.exitFullscreen()', true).catch(() => undefined);
+    if (!contents.isDestroyed()) contents.executeJavaScriptInIsolatedWorld(EXIT_FULLSCREEN_WORLD_ID, [{ code: 'document.fullscreenElement && document.exitFullscreen()' }], true).catch(() => undefined);
   };
   const enterPageFullscreen = (contents: Electron.WebContents) => {
     if (viewing !== null || tabs.shownContentsId() !== contents.id) return exitPage(contents);
+    // 띠나 승인 요청이 이미 기다리면 들어가지 않는다: 전체 화면 탭이 그것을 덮어 답할 수 없게 된다(자체 검토 2회차)
+    if (events.permissionPrompt?.(contents.id) || lastApprovals.length > 0) return exitPage(contents);
     pageFullscreen = contents;
     tabs.setFullWindow(contents.id);
   };

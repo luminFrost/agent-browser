@@ -118,6 +118,8 @@ test('P2: 사람 탭의 마이크 요청은 띠로 묻고, 허용하면 성공�
   app = await launch();
   const h = await humanTab(`${server.base}/a`);
   const host = new URL(server.base).host;
+  const query = () => page<string>(h, `navigator.permissions.query({ name: 'microphone' }).then((s) => s.state)`);
+  expect(await query()).toBe('denied'); // 묻기 전에는 장치 이름이 새지 않게 denied(사람 결정 2026-12-03)
   await start(h, 'mic', REQUESTS.mic);
   const b = await barShown('마이크 띠');
   expect(b.host).toBe(host);
@@ -128,6 +130,7 @@ test('P2: 사람 탭의 마이크 요청은 띠로 묻고, 허용하면 성공�
   await answer('allow');
   expect(await settled(h, 'mic')).toMatch(/^granted@/);
   await waitFor(async () => !(await bar()).visible, '띠 사라짐');
+  expect(await query()).toBe('granted');
 
   await start(h, 'cam', REQUESTS.cam);
   expect((await barShown('카메라 띠')).text).toContain('카메라');
@@ -291,4 +294,38 @@ test('전체 화면인 내 탭을 보는 동안 에이전트의 폼 허용 요�
   await p.evaluate(() => setTimeout(() => (document.querySelector('#submit') as HTMLButtonElement).click(), 0));
   await outOfFullscreen('전체 화면을 나감');
   await waitFor(async () => (await ui<boolean>(`!document.querySelector('#approvals-section').hidden && document.querySelectorAll('#approvals .approval').length === 1`)), '승인 요청이 보임');
+});
+
+// 자체 검토 2회차(사람 결정 2026-12-03 "세 건 고치고 검증으로")
+test('이미 띠가 떠 있는 내 탭이 전체 화면을 요청하면 들어가지 않는다(띠가 가려지지 않게)', async () => {
+  app = await launch({ hidden: false });
+  const h = await humanTab(`${server.base}/a`);
+  await start(h, 'mic', REQUESTS.mic);
+  await barShown('띠');
+  await page(h, `document.documentElement.requestFullscreen().catch(() => undefined)`);
+  await new Promise((r) => setTimeout(r, FULLSCREEN_SETTLE_MS));
+  await outOfFullscreen('전체 화면이 아님');
+  expect((await bar()).visible).toBe(true);
+});
+
+test('에이전트 허용 요청이 이미 기다리는 동안에는 내 탭이 전체 화면에 들어가지 않는다(승인 패널이 가려지지 않게)', async () => {
+  app = await launch({ hidden: false });
+  const h = await humanTab(`${server.base}/a`);
+  const p = await agentPage();
+  await p.goto(`${server.base}/form`);
+  await p.evaluate(() => setTimeout(() => (document.querySelector('#submit') as HTMLButtonElement).click(), 0));
+  await waitFor(async () => (await ui<number>(`document.querySelectorAll('#approvals .approval').length`)) === 1, '승인 요청이 보임');
+  await page(h, `document.documentElement.requestFullscreen().catch(() => undefined)`);
+  await new Promise((r) => setTimeout(r, FULLSCREEN_SETTLE_MS));
+  await outOfFullscreen('전체 화면이 아님');
+});
+
+test('페이지가 exitFullscreen을 바꿔치기해도, 띠가 필요하면 전체 화면을 나간다', async () => {
+  app = await launch({ hidden: false });
+  const h = await humanTab(`${server.base}/a`);
+  await page(h, `Document.prototype.exitFullscreen = () => Promise.resolve(); document.exitFullscreen = () => Promise.resolve()`);
+  await enterFullscreen(h);
+  await start(h, 'mic', REQUESTS.mic);
+  await outOfFullscreen('전체 화면을 나감');
+  await barShown('띠가 보임');
 });

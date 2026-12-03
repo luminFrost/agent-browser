@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asksOf, decideCheck, decideRequest, originOf, PermissionMemory, PermissionPrompts, promptText } from './sitePermissions';
+import { asksOf, decideCheck, decideRequest, displayShareAllowed, originOf, PermissionMemory, PermissionPrompts, promptText } from './sitePermissions';
 
 // 작업 20261203-site-permissions: 권한 허용 목록(spec-site-permissions.md "권한 허용 목록")
 const O = 'https://meet.example.com';
@@ -79,12 +79,14 @@ describe('decideCheck: 권한 조회(navigator.permissions.query 등)', () => {
     expect(decideCheck({ permission: 'notifications', isHuman: true }, O, m)).toBe(false);
     expect(decideCheck({ permission: 'geolocation', isHuman: true }, O, m)).toBe(false);
   });
-  it('사람 탭 마이크·카메라: 거부로 기억하지 않았으면 참(조회가 denied면 사이트가 요청조차 하지 않는다), 거부로 기억했으면 거짓', () => {
+  it('사람 탭 마이크·카메라: 띠에서 허용한 사이트만 참. 묻기 전·거부면 거짓(장치 이름이 묻지 않고 새지 않게, 사람 결정 2026-12-03)', () => {
     const m = new PermissionMemory();
-    expect(decideCheck({ permission: 'media', isHuman: true, mediaType: 'audio' }, O, m)).toBe(true);
-    m.answer(O, ['microphone'], false);
     expect(decideCheck({ permission: 'media', isHuman: true, mediaType: 'audio' }, O, m)).toBe(false);
-    expect(decideCheck({ permission: 'media', isHuman: true, mediaType: 'video' }, O, m)).toBe(true);
+    m.answer(O, ['microphone'], true);
+    expect(decideCheck({ permission: 'media', isHuman: true, mediaType: 'audio' }, O, m)).toBe(true);
+    expect(decideCheck({ permission: 'media', isHuman: true, mediaType: 'video' }, O, m)).toBe(false);
+    m.answer(O, ['camera'], false);
+    expect(decideCheck({ permission: 'media', isHuman: true, mediaType: 'video' }, O, m)).toBe(false);
     expect(decideCheck({ permission: 'media', isHuman: true, mediaType: 'unknown' }, O, m)).toBe(false);
   });
 });
@@ -148,5 +150,14 @@ describe('PermissionPrompts: 묻는 중인 요청(띠)', () => {
     t.prompts.answer(id, true);
     t.prompts.answer(id, false);
     expect(t.answers).toEqual([['a', true]]);
+  });
+});
+
+describe('displayShareAllowed: 화면 공유 처리기의 마지막 확인(자체 검토 2회차)', () => {
+  it('요청한 프레임이 사람 탭에 있을 때만 준다', () => {
+    const isHuman = (id: number) => id === 7;
+    expect(displayShareAllowed(7, isHuman)).toBe(true);
+    expect(displayShareAllowed(8, isHuman)).toBe(false);
+    expect(displayShareAllowed(undefined, isHuman)).toBe(false);
   });
 });

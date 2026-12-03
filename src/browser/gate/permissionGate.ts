@@ -1,5 +1,5 @@
-import { desktopCapturer, type Session } from 'electron';
-import { decideCheck, decideRequest, originOf, type PermissionMemory, type PermissionPrompts } from '../sitePermissions';
+import { desktopCapturer, webContents, type Session } from 'electron';
+import { decideCheck, decideRequest, displayShareAllowed, originOf, type PermissionMemory, type PermissionPrompts } from '../sitePermissions';
 
 // 사이트 권한 관문(작업 20261203-site-permissions, docs/spec-site-permissions.md). 판단은 sitePermissions.ts가 한다.
 
@@ -40,7 +40,9 @@ export function installPermissionGate(session: Session, prompts: PermissionPromp
   // 화면 공유: 권한(display-capture)을 사람이 허용한 뒤에만 여기 온다. macOS 15 이상은 시스템 고르기 창으로 사람이 고른다(이때 이 처리기는 불리지 않는다).
   // 고르기 창이 없으면 주 화면 전체를 준다(사람 결정 2026-12-03)
   session.setDisplayMediaRequestHandler((request, callback) => {
-    if (options.testDisplayFromFrame && request.frame) return callback({ video: request.frame });
+    const frame = request.frame;
+    if (!frame || !displayShareAllowed(webContents.fromFrame(frame)?.id, options.isHuman)) return callback({});
+    if (options.testDisplayFromFrame) return callback({ video: frame });
     desktopCapturer.getSources({ types: ['screen'] }).then(
       (sources) => callback(sources[0] ? { video: sources[0] } : {}),
       () => callback({}),

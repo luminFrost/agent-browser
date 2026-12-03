@@ -61,15 +61,19 @@ export interface CheckInfo { permission: string; isHuman: boolean; mediaType?: s
 
 /**
  * 권한 조회(점검 처리기)의 판단. Electron은 참·거짓만 돌려줘 "물을 수 있음(prompt)"을 만들 수 없다.
- * 사람 탭의 마이크·카메라는 거부로 기억하지 않았으면 참으로 답한다: 조회가 denied면 회의 사이트가 요청조차 하지 않는다.
- * 실제 요청은 그래도 띠로 묻는다(수행 중 정한 것)
+ * 사람 탭의 마이크·카메라는 띠에서 허용한 사이트만 참이다. 묻기 전에 참이면 아무 사이트나 장치 이름을 읽는다(사람 결정 2026-12-03, 자체 검토 2회차)
  */
 export function decideCheck(c: CheckInfo, origin: string | undefined, memory: PermissionMemory): boolean {
   if (!c.isHuman) return false;
   if (HUMAN_ALLOWED.has(c.permission)) return true;
   const kind = c.permission === 'media' && c.mediaType ? MEDIA_KIND[c.mediaType] : undefined;
   if (!kind || !origin) return false;
-  return memory.get(origin, kind) !== false;
+  return memory.get(origin, kind) === true;
+}
+
+/** 화면 공유 처리기의 마지막 확인: 요청한 프레임이 사람 탭에 있어야 준다. 권한 처리기가 먼저 거르지만 한 번 더 본다(자체 검토 2회차) */
+export function displayShareAllowed(contentsId: number | undefined, isHuman: (id: number) => boolean): boolean {
+  return contentsId !== undefined && isHuman(contentsId);
 }
 
 /** 주소의 origin(끝 / 없이). 주소가 아니면 undefined */
