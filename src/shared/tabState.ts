@@ -63,7 +63,9 @@ export type HumanCommand =
   /** 찾기 막대를 닫았다(Esc·✕): 강조를 지운다 */
   | { cmd: 'findClose' }
   /** 돋보기·재설정: 지금 사이트를 100%로(카드 20261128-find-zoom Z1) */
-  | { cmd: 'zoomReset' };
+  | { cmd: 'zoomReset' }
+  /** 사이트 권한 띠에 답했다(작업 20261203-site-permissions P2) */
+  | { cmd: 'permissionAnswer'; id: number; allow: boolean };
 
 /** 찾기 막대에 보일 것. open false면 닫는다, focus면 칸에 커서(이미 열려 있으면 글자 모두 선택) */
 export type FindView = { open: false } | { open: true; focus?: boolean; active?: number; matches?: number };
@@ -75,6 +77,8 @@ export interface HumanToolbarState extends TabStripState {
   viewingLabel?: string;
   /** 지금 내 탭의 배율(%). 세션을 보는 중이거나 기억하지 않는 주소면 100(카드 20261128-find-zoom Z1) */
   zoom: number;
+  /** 지금 내 탭이 묻는 사이트 권한(띠). 없거나 세션을 보는 중이면 없다(작업 20261203-site-permissions P2) */
+  permission?: { id: number; host: string; text: string };
 }
 
 /** 지켜보기 패널에 보이는 세션 하나(R11) */

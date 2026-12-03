@@ -84,6 +84,7 @@ export function createAgentSession(sessionId: string, host: BrowserWindow, area:
     rightInset: area.rightInset,
     shown: false,
     keepPainting: true, // 사람이 다른 세션이나 내 탭을 보는 동안에도 에이전트가 조작할 수 있게(E4)
+    fullscreenInTab: true, // 에이전트의 전체 화면 요청이 사람 창을 바꾸지 않게(작업 20261203-site-permissions P1)
     onChange: (state) => events.stateChanged(sessionId, state),
     onTabCreated: announce,
     onLayout: () => events.layoutChanged(),
