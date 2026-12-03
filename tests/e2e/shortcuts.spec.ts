@@ -4,7 +4,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test, expect } from '@playwright/test';
-import { launch, humanUi, evaluate, targets, waitFor, createSession } from './helpers';
+import { launch, humanUi, evaluate, targets, waitFor, createSession, shown } from './helpers';
 import type { RunningApp } from '../../src/launcher/app';
 
 let app: RunningApp | undefined;
@@ -82,7 +82,9 @@ test('K2: 주소창에서 Enter로 연 페이지는(포커스가 사람 창 화�
   app = await launch({ hidden: false });
   await go('/slow'); // 주소창 submit: 포커스는 사람 창 화면(UI)에 남는다
   await waitFor(async () => (await loading()) || undefined, '로딩 중');
-  expect(await ui<boolean>('document.hasFocus()')).toBe(true); // 전제: 키보드 포커스가 페이지가 아니라 UI에 있다
+  // 전제: 키보드 포커스가 페이지가 아니라 UI에 있다. 앱이 아는 포커스(focusedUi)로 본다 — document.hasFocus()는 OS 창 포커스에 따라
+  // Linux CI(가상 화면)에서 창이 포커스를 못 받으면 false가 되어 흔들렸다(main 72e1514 CI)
+  await waitFor(async () => (await shown(app!)).focusedUi || undefined, '키보드 포커스가 사람 창 화면에 있음');
   await app.request({ type: 'humanKey', key: 'Escape', target: 'ui' }, 'done');
   await waitFor(async () => !(await loading()), 'UI 포커스에서 Esc로 멈춤', 5000);
 });
