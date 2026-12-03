@@ -12,7 +12,7 @@ import { SessionRegistry } from './sessions';
 import { Router } from './cdp/router';
 import { startSessionEndpoint, type BrowserVersion, type SessionEndpoint } from './cdp/endpoint';
 import type { SessionScope } from './cdp/scope';
-import { IDLE_SLEEP_MS, dueForSleep, idleTickMs } from './sleep';
+import { IDLE_SLEEP_MS, answerBlock, idleTickMs, planTick } from './sleep';
 import type { BrowserReply, BrowserToLauncher, LauncherCommand } from '../shared/ipc';
 
 export interface StartOptions {
@@ -177,10 +177,15 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
     return serial(l, async () => {
       if (l.asleep || life.get(id) !== l) return;
       const r = await request({ type: 'sleepSession', sessionId: id }, 'sleepResult');
-      if (!r.slept) { l.blocked = true; l.scope.lastActivity = Date.now(); return; } // 막힌 동안은 세지 않는다: 풀린 뒤부터 다시 센다
+      if (!r.slept) { blockAnswer(l, r.reason); return; } // 막힌 동안은 세지 않는다: 풀린 뒤부터 다시 센다
       l.asleep = true;
       for (const c of [...l.scope.connections]) c.close();
     });
+  };
+  const blockAnswer = (l: Life, reason: string | undefined) => {
+    const a = answerBlock(reason, Date.now());
+    l.blocked = a.blocked;
+    l.scope.lastActivity = a.lastActivity;
   };
   /** 쉬는 세션을 살펴 잠재우고, 바뀐 활동 시각을 패널에 알린다 */
   const idleTimer = setInterval(() => {
@@ -191,17 +196,15 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
       l.sentActivity = l.scope.lastActivity;
       request({ type: 'sessionActivity', sessionId: id, at: l.sentActivity }, 'done').catch(() => undefined);
     }
+    const plan = planTick(all.map(([id, l]) => [id, { asleep: l.asleep, lastActivity: l.scope.lastActivity, blocked: l.blocked === true, busy: l.busy !== undefined }]), now, idleLimit);
     // 막혔던 세션: 아직 막혔는지 묻는다. 막혔으면 세기를 미루고, 풀렸으면 지금부터 센다
-    for (const [id, l] of all) {
-      if (!l.blocked || l.asleep || l.busy) continue;
+    for (const id of plan.recheck) {
+      const l = life.get(id)!;
       void serial(l, async () => {
-        const r = await request({ type: 'sleepSession', sessionId: id, onlyCheck: true }, 'sleepResult');
-        l.scope.lastActivity = Date.now();
-        if (r.reason !== 'viewing' && r.reason !== 'approval') l.blocked = false;
+        blockAnswer(l, (await request({ type: 'sleepSession', sessionId: id, onlyCheck: true }, 'sleepResult')).reason);
       }).catch(() => undefined);
     }
-    const due = dueForSleep(all.filter(([, l]) => !l.busy && !l.blocked).map(([id, l]) => ({ id, asleep: l.asleep, lastActivity: l.scope.lastActivity })), now, idleLimit);
-    for (const id of due) sleep(id).catch(() => undefined);
+    for (const id of plan.sleep) sleep(id).catch(() => undefined);
   }, idleTickMs(idleLimit));
   idleTimer.unref();
 

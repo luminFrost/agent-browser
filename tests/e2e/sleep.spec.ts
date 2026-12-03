@@ -94,6 +94,11 @@ test('S2: 처음 접속하면 깨어나 탭 1개가 생기고 명령이 된다. 
   app = await launch({ idleSleepMs: 60_000 });
   const { info } = await hold();
   await waitAsleep(info.id, true);
+  // /json/version만 물어도 깨어난다(웹소켓에 붙기 전)
+  const other = await hold();
+  await waitAsleep(other.info.id, true);
+  expect((await fetch(`${other.info.browserUrl}json/version`)).status).toBe(200);
+  expect((await row(other.info.id))?.tabs, '/json/version 응답 뒤 탭 1개').toBe(1);
   // 동시에 두 연결
   const [c1, c2] = await Promise.all([connect(info), connect(info)]);
   const r = await waitAsleep(info.id, false);
