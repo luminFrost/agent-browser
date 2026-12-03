@@ -51,6 +51,11 @@ export interface TabStripOptions {
   followResize?: boolean;
   /** 탭이 키보드 포커스를 받았다(창 주인이 보이지 않는 탭에서 포커스를 되찾는다) */
   onTabFocus?(view: WebContentsView): void;
+  /**
+   * 페이지 전체 화면(requestFullscreen)이 창을 키우지 않고 그 탭 안에서만 꽉 채운다(세션 탭, 작업 20261203-site-permissions P1).
+   * 없으면 Electron이 창을 OS 전체 화면으로 하고(Esc로 나감), 사람 창이 그 탭을 창 전체에 놓는다(P4)
+   */
+  fullscreenInTab?: boolean;
 }
 
 /** 오류 페이지 문구와 탭 제목. 앱이 막은 경우(관문 거부) 다른 문구를 쓴다(탭 제목도 본문과 맞춘다, 카드 20261123-qa-followups Q4) */
@@ -87,6 +92,13 @@ export class TabStrip {
 
   /** 창 크기가 바뀌었을 때 창 주인이 부른다(followResize: false) */
   relayout(): void {
+    this.layout();
+  }
+
+  /** 페이지 전체 화면(requestFullscreen) 중인 탭의 webContents id. 그 탭은 창 전체를 덮는다(작업 20261203-site-permissions P4) */
+  private fullWindowContentsId: number | null = null;
+  setFullWindow(contentsId: number | null): void {
+    this.fullWindowContentsId = contentsId;
     this.layout();
   }
 
@@ -285,7 +297,10 @@ export class TabStrip {
   }
 
   private webPreferences(): Electron.WebPreferences {
-    return { partition: this.options.partition, sandbox: true, contextIsolation: true, backgroundThrottling: !this.options.keepPainting };
+    return {
+      partition: this.options.partition, sandbox: true, contextIsolation: true, backgroundThrottling: !this.options.keepPainting,
+      ...(this.options.fullscreenInTab ? { disableHtmlFullscreenWindowResize: true } : {}),
+    };
   }
 
   private find(id: number) { return this.tabs.find((t) => t.id === id); }
@@ -305,7 +320,8 @@ export class TabStrip {
     const top = this.options.topInset;
     const onScreen = this.shown ? this.displayedId() : null;
     for (const t of this.tabs) {
-      t.view.setBounds({ x: 0, y: top, width: Math.max(0, width - (this.options.rightInset ?? 0)), height: Math.max(0, height - top) });
+      if (t.contentsId === this.fullWindowContentsId) t.view.setBounds({ x: 0, y: 0, width, height });
+      else t.view.setBounds({ x: 0, y: top, width: Math.max(0, width - (this.options.rightInset ?? 0)), height: Math.max(0, height - top) });
       t.view.setVisible(t.id === onScreen || (this.options.keepPainting === true && t.id === this.activeId));
     }
     this.options.onLayout?.();

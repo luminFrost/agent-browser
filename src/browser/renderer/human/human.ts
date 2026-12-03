@@ -1,7 +1,7 @@
 // 사람 창 UI (주소창·탭 막대). 모듈이 아닌 스크립트로 읽힌다.
 interface HumanTabView { id: number; title: string; url: string; loading: boolean; favicon?: string }
 /** viewing이 있으면 그 세션의 탭을 보는 중이다(읽기 전용, spec-embedded-sessions) */
-interface HumanState { tabs: HumanTabView[]; activeId: number | null; canGoBack: boolean; canGoForward: boolean; viewing: string | null; viewingLabel?: string; zoom: number }
+interface HumanState { tabs: HumanTabView[]; activeId: number | null; canGoBack: boolean; canGoForward: boolean; viewing: string | null; viewingLabel?: string; zoom: number; permission?: { id: number; host: string; text: string } }
 interface HumanApprovalView { id: string; sessionId: string; host: string; kind: 'form' | 'download'; detail?: string; expiresAt: number }
 /** 북마크(카드 20261125-bookmarks): 링크는 url, 폴더는 children */
 interface HumanBookmark { id: string; title: string; url?: string; icon?: string; children?: HumanBookmark[] }
@@ -100,7 +100,23 @@ interface Window {
     markRecordingTab();
   });
 
+  // 사이트 권한 띠(작업 20261203-site-permissions P2): 지금 내 탭이 묻는 요청 하나. 답은 main이 받아 그 요청에만 쓴다
+  const permissionEl = document.querySelector('#permission') as HTMLDivElement;
+  let permissionId: number | null = null;
+  const showPermission = (p: HumanState['permission']) => {
+    permissionId = p?.id ?? null;
+    permissionEl.hidden = !p;
+    permissionEl.dataset.host = p?.host ?? '';
+    (permissionEl.querySelector('.text') as HTMLSpanElement).textContent = p?.text ?? '';
+  };
+  for (const allow of [true, false]) {
+    permissionEl.querySelector(allow ? '.allow' : '.deny')?.addEventListener('click', () => {
+      if (permissionId !== null) api.command({ cmd: 'permissionAnswer', id: permissionId, allow });
+    });
+  }
+
   api.onState((s) => {
+    showPermission(s.permission);
     // 보기 대상이 바뀌면(세션 ↔ 내 탭) 주소창에 남은 값·포커스를 버린다. 끝난 세션 주소로 내 탭이 이동하지 않게
     const switched = viewing !== s.viewing;
     viewing = s.viewing;

@@ -41,6 +41,12 @@ export type Shown = ({ view: 'human'; contentsId?: number } | { view: 'session';
   windowFocused: boolean;
   /** 화면에 없는 탭이 포커스를 받은 횟수(E3 진단용) */
   offscreenFocusCount: number;
+  /** 사람 창이 OS 전체 화면이다 */
+  windowFullScreen: boolean;
+  /** 페이지 전체 화면(requestFullscreen) 중인 내 탭의 webContents id(작업 20261203-site-permissions P4) */
+  htmlFullscreen?: number;
+  /** 왼쪽 영역에 보이는 탭 view의 자리 */
+  viewBounds?: Rect;
 };
 
 export interface HumanWindow {
@@ -57,6 +63,8 @@ export interface HumanWindow {
   /** 세션의 탭 상태가 바뀌었다. 그 세션을 보는 중이면 머리를 다시 그린다(E2) */
   sessionChanged(sessionId: string): void;
   shown(): Shown;
+  /** 사이트 권한 띠를 다시 그린다(묻는 요청이 생기거나 끝났다, 작업 20261203-site-permissions) */
+  permissionChanged(): void;
   /** 탭의 위아래 순서와 비켜 둔 세션 탭의 자리를 다시 정한다(탭 배치가 바뀐 뒤 부른다) */
   restack(): void;
   /** 이 세션에 사람이 볼 일이 생겼다(승인 요청). 따라 보기가 켜져 있으면 보인다 */
@@ -124,6 +132,10 @@ export interface HumanWindowEvents {
   popupMenu(items: MenuItemConstructorOptions[], x: number, y: number): void;
   /** 화면 캡처 그림(PNG)을 저장한다. 결과(클립보드 복사 성공 여부 포함)는 toast로 알린다(작업 20261201-capture) */
   saveCapture(png: Buffer, clipboardOk: boolean): void;
+  /** 이 내 탭이 묻는 사이트 권한(띠에 보일 것, 작업 20261203-site-permissions P2) */
+  permissionPrompt?(contentsId: number | undefined): { id: number; host: string; text: string } | undefined;
+  /** 사람이 사이트 권한 띠에 답했다 */
+  permissionAnswer?(id: number, allow: boolean): void;
 }
 
 /** 따라 보기 설정을 읽고 남기는 곳(프로필의 settings.json) */
@@ -160,7 +172,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     const viewingLabel = lastSessions.find((x) => x.sessionId === viewing)?.label;
     if (strip) return { ...strip.viewState(), viewing, ...(viewingLabel !== undefined ? { viewingLabel } : {}), zoom: 100 };
     const active = activeHuman();
-    return { ...tabs.state(), viewing: null, zoom: active ? zoomPercent(factorOf(active)) : 100 };
+    const permission = events.permissionPrompt?.(active?.id);
+    return { ...tabs.state(), viewing: null, zoom: active ? zoomPercent(factorOf(active)) : 100, ...(permission ? { permission } : {}) };
   };
   const sendToolbar = () => { if (!win.isDestroyed()) win.webContents.send('human:state', toolbarState()); };
 
@@ -177,7 +190,11 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   // tabs는 아래에서 만든다. TabStrip 생성자는 배치하지 않으므로 restack이 처음 불릴 때는 이미 있다
   const restack = () => {
     if (win.isDestroyed()) return;
+    checkPageFullscreen();
     const { width, height } = win.getContentBounds();
+    // 페이지 전체 화면 중에는 내 탭이 창 전체를 덮으므로 먼저 올리고, 비켜 둔 세션 탭의 점을 그 위에 둔다(덮으면 그리지 않는다, ADR-0009)
+    const fullView = pageFullscreen ? currentShownView() : undefined;
+    if (fullView) win.contentView.addChildView(fullView);
     const parked = [...sessions.values()].map((strip) => strip.parkedView()).filter((v) => v !== undefined);
     // 비켜 둘 탭 수가 지켜보기 패널 너비를 넘으면 드러난 자리가 보는 탭에 덮인다. 그 수까지만 그리기를 보장한다
     const count = Math.min(parked.length, CONTENT_AREA.rightInset);
@@ -192,7 +209,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       exposed.unshift({ x, y: height - 1, width: Math.min(w, 1), height: Math.min(h, 1) });
     }
     const shownView = currentShownView();
-    if (shownView) win.contentView.addChildView(shownView);
+    if (shownView && !fullView) win.contentView.addChildView(shownView);
     checkFocusAfterLayout();
   };
   /**
@@ -258,6 +275,35 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   };
   win.on('resize', onResize);
 
+  /**
+   * 페이지 전체 화면(작업 20261203-site-permissions P4). 내 탭이 requestFullscreen하면 Electron이 창을 OS 전체 화면으로 하고
+   * Esc로 나가게 한다. 사람 창은 그 탭을 창 전체에 놓고(탭 막대·패널을 덮음), 나가면 원래 배치로 되돌린다.
+   * 전체 화면인 탭이 더는 보이지 않으면(탭 바꾸기·세션 보기) 나가게 한다. 세션 탭은 그 탭 안에서만이다(fullscreenInTab, P1)
+   */
+  /**
+   * 알려진 한계(macOS, 직접 재현): 들어가고 0.6초쯤 안에 Esc를 누르면 창과 배치는 돌아오지만 페이지는 전체 화면 상태로 남는다
+   * (Electron. 그 뒤 페이지에 나가라고 해도 끝나지 않는다). 그보다 늦게 누른 Esc는 정상이다
+   */
+  let pageFullscreen: Electron.WebContents | null = null;
+  const exitPage = (contents: Electron.WebContents) => {
+    if (!contents.isDestroyed()) contents.executeJavaScript('document.fullscreenElement && document.exitFullscreen()', true).catch(() => undefined);
+  };
+  const enterPageFullscreen = (contents: Electron.WebContents) => {
+    if (viewing !== null || tabs.shownContentsId() !== contents.id) return exitPage(contents);
+    pageFullscreen = contents;
+    tabs.setFullWindow(contents.id);
+  };
+  const leavePageFullscreen = (contents: Electron.WebContents) => {
+    if (pageFullscreen !== contents) return;
+    pageFullscreen = null;
+    tabs.setFullWindow(null);
+  };
+  const checkPageFullscreen = () => {
+    if (!pageFullscreen) return;
+    if (pageFullscreen.isDestroyed()) return leavePageFullscreen(pageFullscreen);
+    if (viewing !== null || tabs.shownContentsId() !== pageFullscreen.id) exitPage(pageFullscreen);
+  };
+
   const tabs = new TabStrip(win, {
     partition: SHARED_PARTITION,
     ...CONTENT_AREA,
@@ -275,7 +321,9 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       contents.on('did-start-navigation', (d) => { if (findOpen && contents === findTab && d.isMainFrame && !d.isSameDocument) closeFind(); });
       // 확대: 문서가 새로 준비될 때마다 그 사이트 배율을 다시 넣는다(넣은 CSS는 문서와 함께 사라진다, Z2)
       contents.on('dom-ready', () => { zoomKeys.delete(contents.id); applyZoom(contents); });
-      contents.once('destroyed', () => zoomKeys.delete(contents.id));
+      contents.once('destroyed', () => { zoomKeys.delete(contents.id); leavePageFullscreen(contents); });
+      contents.on('enter-html-full-screen', () => enterPageFullscreen(contents));
+      contents.on('leave-html-full-screen', () => leavePageFullscreen(contents));
     },
   });
 
@@ -515,6 +563,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       case 'find': return typeof c.text === 'string' && viewing === null ? findIn(c.text, c.forward !== false, c.next === true) : undefined;
       case 'findClose': return closeFind();
       case 'zoomReset': return changeZoom(0);
+      case 'permissionAnswer': return typeof c.id === 'number' ? events.permissionAnswer?.(c.id, c.allow === true) : undefined;
     }
     if (viewing !== null) {
       // 세션을 보는 중에는 읽기 전용이다(E3). 탭 막대에서 보는 탭을 고르는 것만 된다. 주인의 활성 탭은 바꾸지 않는다.
@@ -686,10 +735,13 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       // 되돌림을 미뤄 둔 동안은 사람이 돌아왔을 때 키 입력이 갈 곳을 보인다
       const effective = restorePending && needsRestore() ? restoreTarget().id : focusedContentsId;
       const focusedUi = effective === win.webContents.id;
-      if (viewing === null) return { view: 'human', contentsId: tabs.shownContentsId(), exposed, content, focusedContentsId: effective, focusedUi, windowFocused: win.isFocused(), offscreenFocusCount };
-      return { view: 'session', sessionId: viewing, contentsId: sessions.get(viewing)?.shownContentsId(), exposed, content, focusedContentsId: effective, focusedUi, windowFocused: win.isFocused(), offscreenFocusCount };
+      const viewBounds = currentShownView()?.getBounds();
+      const extra = { windowFullScreen: win.isFullScreen(), ...(pageFullscreen ? { htmlFullscreen: pageFullscreen.id } : {}), ...(viewBounds ? { viewBounds } : {}) };
+      if (viewing === null) return { view: 'human', contentsId: tabs.shownContentsId(), exposed, content, focusedContentsId: effective, focusedUi, windowFocused: win.isFocused(), offscreenFocusCount, ...extra };
+      return { view: 'session', sessionId: viewing, contentsId: sessions.get(viewing)?.shownContentsId(), exposed, content, focusedContentsId: effective, focusedUi, windowFocused: win.isFocused(), offscreenFocusCount, ...extra };
     },
     restack,
+    permissionChanged: sendToolbar,
     tabFocused,
     sessionRightClick,
     recordTarget,

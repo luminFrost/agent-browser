@@ -3,6 +3,8 @@ import { appMenuTemplate, bookmarkContextMenu, bookmarkMenuItems, themeMenuId, t
 import { readSettings, writeSettings, THEME_MODES, type ThemeMode } from './settings';
 import { cleanLabel } from '../shared/label';
 import { CONTENT_AREA, createHumanWindow, type HumanWindow } from './humanWindow';
+import { PermissionMemory, PermissionPrompts } from './sitePermissions';
+import { installPermissionGate } from './gate/permissionGate';
 import { createAgentSession, type AgentSession } from './agentSession';
 import { DOWNLOADS_FLAG, HIDDEN_FLAG, SHARED_PARTITION, USER_DATA_FLAG } from '../shared/constants';
 import { ApprovalQueue, approvalNotice, approvalTimeoutMs } from './gate/approvals';
@@ -35,6 +37,15 @@ if (!userDataArg || typeof process.send !== 'function') {
 }
 app.setPath('userData', userDataArg.slice(USER_DATA_FLAG.length));
 const showWindows = !process.argv.includes(HIDDEN_FLAG);
+/**
+ * 시험용(묶은 앱은 읽지 않는다): Chromium 가짜 마이크·카메라, 화면 공유는 고르기 창 대신 그 탭 화면(작업 20261203-site-permissions).
+ * 스위치는 앱이 준비되기 전에 넣어야 한다
+ */
+const testFakeMedia = !app.isPackaged && process.env.AGENT_BROWSER_TEST_FAKE_MEDIA === '1';
+if (testFakeMedia) app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+/** 사이트 권한: 사람이 고른 답(앱을 끌 때까지)과 묻는 중인 요청(띠) */
+const permissionMemory = new PermissionMemory();
+const permissionPrompts = new PermissionPrompts(permissionMemory, () => human?.permissionChanged());
 
 const send = (m: BrowserReply, rid?: number) => process.send?.({ ...m, rid });
 let human: HumanWindow | undefined;
@@ -121,9 +132,10 @@ const shownTab = (): BrowserReply => {
   const s = human.shown();
   const focused = s.focusedContentsId;
   const focusedSession = focused === undefined ? null : [...agents.values()].find((a) => a.contentsIds.has(focused))?.sessionId ?? null;
-  if (s.view === 'human') return { type: 'shownTab', view: 'human', exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount };
+  const extra = { windowFullScreen: s.windowFullScreen, ...(s.htmlFullscreen !== undefined ? { htmlFullscreen: s.htmlFullscreen } : {}), ...(s.viewBounds ? { viewBounds: s.viewBounds } : {}) };
+  if (s.view === 'human') return { type: 'shownTab', view: 'human', exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount, ...extra };
   const targetId = s.contentsId === undefined ? undefined : agents.get(s.sessionId)?.targetIds.get(s.contentsId);
-  return { type: 'shownTab', view: 'session', sessionId: s.sessionId, ...(targetId ? { targetId } : {}), exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount };
+  return { type: 'shownTab', view: 'session', sessionId: s.sessionId, ...(targetId ? { targetId } : {}), exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount, ...extra };
 };
 
 /** 사람 창의 지켜보기 패널에 세션과 탭 URL을 보인다(R11) */
@@ -642,9 +654,11 @@ app.whenReady().then(() => {
   bookmarks = readBookmarks(app.getPath('userData'));
   applyTheme(readSettings(app.getPath('userData')).theme);
   const shared = session.fromPartition(SHARED_PARTITION);
-  // 사이트의 권한 요청(카메라·위치·알림 등)은 기본적으로 거부한다(spec 제약).
-  shared.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-  shared.setPermissionCheckHandler(() => false);
+  // 사이트 권한(작업 20261203-site-permissions): 허용 목록 밖은 거부. 사람 탭은 마이크·카메라·화면 공유를 띠로 묻는다
+  installPermissionGate(shared, permissionPrompts, permissionMemory, {
+    isHuman: (contentsId) => human?.tabs.webContentsIds.includes(contentsId) ?? false,
+    testDisplayFromFrame: testFakeMedia,
+  });
   installFormGate(shared, sessionOfContents, approvals);
   const downloadsDir = process.argv.find((a) => a.startsWith(DOWNLOADS_FLAG))?.slice(DOWNLOADS_FLAG.length) ?? app.getPath('downloads');
   installDownloadGate(shared, {
@@ -683,6 +697,8 @@ app.whenReady().then(() => {
         (error: NodeJS.ErrnoException) => human?.toast(captureNotice({ error }, clipboardOk)),
       );
     },
+    permissionPrompt: (contentsId) => (contentsId === undefined ? undefined : permissionPrompts.current(contentsId)),
+    permissionAnswer: (id, allow) => permissionPrompts.answer(id, allow),
   }, {
     initial: readSettings(app.getPath('userData')).followAgents,
     save: (on) => writeSettings(app.getPath('userData'), { ...readSettings(app.getPath('userData')), followAgents: on }),
