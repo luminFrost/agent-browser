@@ -26,6 +26,8 @@ export type HumanCommand =
   | { cmd: 'activate'; id: number }
   | { cmd: 'close'; id: number }
   | { cmd: 'stopSession'; sessionId: string }
+  /** 쉬는 세션 모두 잠재우기(작업 20261203-session-sleep S6) */
+  | { cmd: 'sleepIdle' }
   /** 왼쪽 영역에 볼 대상: 세션 id 또는 null(내 탭) */
   | { cmd: 'view'; sessionId: string | null }
   | { cmd: 'decide'; id: string; allow: boolean }
@@ -82,4 +84,8 @@ export interface SessionView {
   label?: string;
   tabs: TabView[];
   activeId: number | null;
+  /** 잠든 세션: 탭이 없고 에이전트가 다시 접속하면 깨어난다(작업 20261203-session-sleep) */
+  asleep?: boolean;
+  /** 마지막 에이전트 활동 시각(ms). 아직 모르면 없다 */
+  lastActivity?: number;
 }

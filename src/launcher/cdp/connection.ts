@@ -137,6 +137,7 @@ export class Connection {
   }
 
   private onClientMessage(raw: string): void {
+    this.scope.lastActivity = Date.now();
     let parsed: unknown;
     try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
     if (!isRequest(parsed)) {

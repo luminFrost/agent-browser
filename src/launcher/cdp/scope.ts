@@ -17,6 +17,8 @@ export interface TabActions {
 export class SessionScope {
   readonly targets = new Set<string>();
   readonly connections = new Set<Connection>();
+  /** 마지막 에이전트 CDP 메시지 시각(ms). 쉬는 세션 고르기에 쓴다(작업 20261203-session-sleep S3) */
+  lastActivity = Date.now();
   /** page targetId → 짝 tab targetId */
   private readonly tabs = new Map<string, string>();
 

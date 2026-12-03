@@ -28,7 +28,7 @@ export interface SessionEndpoint {
  * 세션 하나의 CDP 엔드포인트: `http://127.0.0.1:<port>/<secret>/` (ADR-0003).
  * 비밀 경로가 맞지 않거나 Host가 이상하면 거부한다(R10).
  */
-export async function startSessionEndpoint(scope: SessionScope, router: Router, version: BrowserVersion): Promise<SessionEndpoint> {
+export async function startSessionEndpoint(scope: SessionScope, router: Router, version: BrowserVersion, wake: () => Promise<void> = async () => undefined): Promise<SessionEndpoint> {
   const secret = randomBytes(SECRET_BYTES).toString('base64url');
   const browserId = randomUUID();
   const prefix = `/${secret}/`;
@@ -52,14 +52,15 @@ export async function startSessionEndpoint(scope: SessionScope, router: Router, 
     if (!ALLOWED_HOST.test(req.headers.host ?? '')) { res.writeHead(403); return res.end(); }
     const path = innerPath(req);
     if (path === '/json/version') {
-      return json(res, {
+      // 에이전트가 붙으려 한다: 잠든 세션이면 먼저 깨운다(작업 20261203-session-sleep S2)
+      return void wake().then(() => json(res, {
         Browser: version.product,
         'Protocol-Version': version.protocolVersion,
         'User-Agent': version.userAgent,
         'V8-Version': version.jsVersion,
         'WebKit-Version': version.revision,
         webSocketDebuggerUrl: `${wsBase()}/browser/${browserId}`,
-      });
+      }), () => { res.writeHead(503); res.end(); });
     }
     if (path === '/json/list' || path === '/json') {
       const pages = [...scope.targets]
@@ -80,9 +81,16 @@ export async function startSessionEndpoint(scope: SessionScope, router: Router, 
       socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
       return socket.destroy();
     }
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      const conn = new Connection(ws, scope, router, pageTarget);
-      conn.init().catch(() => conn.close());
+    // 브라우저 웹소켓은 잠든 세션을 깨운 뒤 받는다(S2). 깨우지 못하면 끊는다
+    const ready = isBrowser ? wake() : Promise.resolve();
+    ready.then(() => {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        const conn = new Connection(ws, scope, router, pageTarget);
+        conn.init().catch(() => conn.close());
+      });
+    }, () => {
+      socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      socket.destroy();
     });
   });
 

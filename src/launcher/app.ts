@@ -11,6 +11,8 @@ import { startControlServer } from './control/server';
 import { SessionRegistry } from './sessions';
 import { Router } from './cdp/router';
 import { startSessionEndpoint, type BrowserVersion, type SessionEndpoint } from './cdp/endpoint';
+import type { SessionScope } from './cdp/scope';
+import { IDLE_SLEEP_MS, dueForSleep, idleTickMs } from './sleep';
 import type { BrowserReply, BrowserToLauncher, LauncherCommand } from '../shared/ipc';
 
 export interface StartOptions {
@@ -30,6 +32,8 @@ export interface StartOptions {
   hidden?: boolean;
   /** 브라우저 응답을 기다리는 최대 시간(ms). */
   replyTimeoutMs?: number;
+  /** 에이전트 명령이 이만큼 없으면 세션을 잠재운다(ms). 기본 30분, 시험은 짧게(작업 20261203-session-sleep) */
+  idleSleepMs?: number;
 }
 
 type Reply<T extends BrowserReply['type']> = Extract<BrowserReply, { type: T }>;
@@ -127,6 +131,7 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
       additions.delete(`${m.sessionId}/${m.targetId}`);
       router.removeTarget(m.sessionId, m.targetId);
     }
+    if (m.type === 'sleepRequested') for (const id of [...life.keys()]) sleep(id).catch(() => undefined);
     if (m.type === 'sessionLabel' && sessions.get(m.sessionId)) {
       if (m.label === undefined) labels.delete(m.sessionId);
       else labels.set(m.sessionId, m.label);
@@ -138,10 +143,73 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
   const labels = new Map<string, string>();
   /** 창이 닫혔거나 멈추기를 요청한 세션(생성 중에 그런 경우를 알아채려고) */
   const closedWindows = new Set<string>();
+  /**
+   * 세션의 잠듦 상태(작업 20261203-session-sleep). 잠든 세션은 사람 창에 탭이 없고 연결 주소만 남는다.
+   * 깨우기·잠재우기는 세션마다 한 번에 하나씩: 잠드는 중에 온 접속은 잠든 뒤 깨운다
+   */
+  /** blocked: 잠재우려다 막혔다(보는 중·허용 대기). 막힘이 풀릴 때까지 살필 때마다 다시 묻고, 풀린 때부터 다시 센다(S5) */
+  interface Life { scope: SessionScope; asleep: boolean; busy?: Promise<void>; sentActivity: number; blocked?: boolean }
+  const life = new Map<string, Life>();
+  const idleLimit = options.idleSleepMs ?? IDLE_SLEEP_MS;
+  /** 세션마다 차례로 돈다(앞 일이 실패해도 다음 일은 한다) */
+  const serial = (l: Life, work: () => Promise<void>): Promise<void> => {
+    const next = (l.busy ?? Promise.resolve()).catch(() => undefined).then(work);
+    l.busy = next.finally(() => { if (l.busy === tail) l.busy = undefined; });
+    const tail = l.busy;
+    return next;
+  };
+  /** 에이전트가 접속했다: 잠든 세션이면 탭 묶음을 열고 첫 탭이 범위에 들어간 뒤 풀린다(S2) */
+  const wake = (id: string): Promise<void> => {
+    const l = life.get(id);
+    if (!l) return Promise.resolve();
+    return serial(l, async () => {
+      if (!l.asleep || life.get(id) !== l) return;
+      const created = await request({ type: 'createSession', sessionId: id, ...(labels.has(id) ? { label: labels.get(id) } : {}) }, 'sessionCreated');
+      await added(id, created.targetId);
+      l.asleep = false;
+      l.scope.lastActivity = Date.now();
+    });
+  };
+  /** 세션을 잠재운다. 브라우저가 잠재워도 된다고 하면(보는 중·허용 대기가 아님) 탭이 닫히고, 에이전트 연결을 끊는다(S3·S5) */
+  const sleep = (id: string): Promise<void> => {
+    const l = life.get(id);
+    if (!l) return Promise.resolve();
+    return serial(l, async () => {
+      if (l.asleep || life.get(id) !== l) return;
+      const r = await request({ type: 'sleepSession', sessionId: id }, 'sleepResult');
+      if (!r.slept) { l.blocked = true; l.scope.lastActivity = Date.now(); return; } // 막힌 동안은 세지 않는다: 풀린 뒤부터 다시 센다
+      l.asleep = true;
+      for (const c of [...l.scope.connections]) c.close();
+    });
+  };
+  /** 쉬는 세션을 살펴 잠재우고, 바뀐 활동 시각을 패널에 알린다 */
+  const idleTimer = setInterval(() => {
+    const now = Date.now();
+    const all = [...life.entries()];
+    for (const [id, l] of all) {
+      if (l.asleep || l.busy || l.scope.lastActivity === l.sentActivity) continue;
+      l.sentActivity = l.scope.lastActivity;
+      request({ type: 'sessionActivity', sessionId: id, at: l.sentActivity }, 'done').catch(() => undefined);
+    }
+    // 막혔던 세션: 아직 막혔는지 묻는다. 막혔으면 세기를 미루고, 풀렸으면 지금부터 센다
+    for (const [id, l] of all) {
+      if (!l.blocked || l.asleep || l.busy) continue;
+      void serial(l, async () => {
+        const r = await request({ type: 'sleepSession', sessionId: id, onlyCheck: true }, 'sleepResult');
+        l.scope.lastActivity = Date.now();
+        if (r.reason !== 'viewing' && r.reason !== 'approval') l.blocked = false;
+      }).catch(() => undefined);
+    }
+    const due = dueForSleep(all.filter(([, l]) => !l.busy && !l.blocked).map(([id, l]) => ({ id, asleep: l.asleep, lastActivity: l.scope.lastActivity })), now, idleLimit);
+    for (const id of due) sleep(id).catch(() => undefined);
+  }, idleTickMs(idleLimit));
+  idleTimer.unref();
+
   /** 여러 번 불려도 한 번만 끝낸다(멈추기 버튼 → 창 닫힘 → sessionClosed가 다시 부른다) */
   async function stopSession(id: string): Promise<void> {
     const session = sessions.remove(id);
     if (!session) return;
+    life.delete(id);
     labels.delete(id);
     closedWindows.delete(id);
     await session.endpoint.close(); // 먼저 끊는다: 창이 닫히는 동안 에이전트가 더 움직이지 못하게
@@ -150,7 +218,7 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
   }
   const token = newToken();
   const control = await startControlServer(token, options.controlPort ?? 0, {
-    async createSession({ label: wanted } = {}) {
+    async createSession({ label: wanted, asleep = false } = {}) {
       const id = sessions.newId();
       const label = wanted === undefined ? undefined : uniqueLabel(wanted, [...labels.values()]);
       if (label !== undefined) labels.set(id, label);
@@ -168,10 +236,16 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
         async agentInput(inputId, on) { await request({ type: 'agentInput', sessionId: id, inputId, on }, 'done'); },
       }, (method, reason) => options.onBlocked?.({ sessionId: id, method, reason }));
       let endpoint: SessionEndpoint | undefined;
+      const l: Life = { scope, asleep, sentActivity: 0 };
       try {
-        const created = await request({ type: 'createSession', sessionId: id, ...(label !== undefined ? { label } : {}) }, 'sessionCreated');
-        await added(id, created.targetId); // 첫 탭이 범위에 들어간 뒤 응답한다(바로 /json/list에 보이게)
-        endpoint = await startSessionEndpoint(scope, router, version);
+        if (asleep) {
+          // 붙잡은 세션은 잠든 채 시작한다: 탭 없이 패널에만 보이고, 에이전트가 처음 접속하면 깨어난다(S1)
+          await request({ type: 'addSleepingSession', sessionId: id, ...(label !== undefined ? { label } : {}) }, 'done');
+        } else {
+          const created = await request({ type: 'createSession', sessionId: id, ...(label !== undefined ? { label } : {}) }, 'sessionCreated');
+          await added(id, created.targetId); // 첫 탭이 범위에 들어간 뒤 응답한다(바로 /json/list에 보이게)
+        }
+        endpoint = await startSessionEndpoint(scope, router, version, () => wake(id));
         if (closedWindows.has(id)) throw new Error('세션이 만들어지는 중에 닫혔거나 멈췄다');
       } catch (e) {
         // 실패하면 만든 것을 모두 거둔다(범위·엔드포인트·창)
@@ -183,6 +257,7 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
         throw e;
       }
       sessions.add({ id, endpoint });
+      life.set(id, l);
       return { id, browserUrl: endpoint.browserUrl, ...(label !== undefined ? { label } : {}) };
     },
     // 붙이기 명령이 끝났거나 붙잡은 연결이 끊겼다(spec-claude-attach A3·A4)
@@ -208,6 +283,7 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
     async stop() {
       if (stopped) return;
       stopped = true;
+      clearInterval(idleTimer);
       await control.close();
       await Promise.all(sessions.all().map((s) => s.endpoint.close()));
       removeControlFile(controlFile);
