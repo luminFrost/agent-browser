@@ -180,3 +180,10 @@ body.viewing .tab .close { display: none; }
 #zoom-notice { position: fixed; z-index: 2; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); box-shadow: 0 2px 8px #0003; font-size: 13px; white-space: nowrap; }
 #zoom-notice[hidden] { display: none; }
 #zoom-notice .reset { border: 0; padding: 0; background: none; color: var(--session); font: inherit; cursor: pointer; }
+
+/* 잠든 세션(작업 20261203-session-sleep): 흐리게, 상태와 마지막 활동 시각을 이름 아래에 */
+.session.asleep { opacity: .6; }
+.session .meta { display: flex; gap: 6px; font-size: 11px; opacity: .8; margin-bottom: 2px; }
+.session .state { font-weight: 600; }
+#sleep-idle { font: inherit; font-size: 11px; margin: 0 0 6px; padding: 2px 8px; border-radius: 4px; border: 1px solid currentColor; background: none; color: inherit; opacity: .8; cursor: pointer; }
+#sleep-idle:hover { opacity: 1; }

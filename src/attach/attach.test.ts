@@ -103,6 +103,12 @@ describe('쓸 때 알 것을 initialize 응답에 덧붙임 (spec-company-setup 
     for (const must of ['로그인 화면', '비밀번호', '인증 코드', '제출하지 않는다', '어느 사이트', '사람 창에서', '로그인해 달라고', '같은 주소를 다시', '공유']) expect(LOGIN_GUIDE_LINE).toContain(must);
   });
 
+  it('S4(20261203-session-sleep): 30분 쉬면 탭이 닫히고 다음 호출에서 빈 탭으로 다시 열리니 list_pages로 다시 보라는 줄이 있다', () => {
+    const line = AGENT_BROWSER_GUIDE.split('\n').find((l) => l.includes('30분'));
+    expect(line).toBeDefined();
+    for (const must of ['탭이 닫', '다시 연결하지 않아도', 'list_pages', '페이지 번호']) expect(line).toContain(must);
+  });
+
   it('안내에 이 브라우저를 쓸 때 알아야 할 것이 있다', () => {
     for (const must of ['agent-browser', '이 세션 전용 탭', '사람 창 안', '패널에서 이 세션을 멈췄거나', 'new_page', 'select_page', '사람', '허용', 'emulate', '/mcp', 'fetch', '스스로 판단']) expect(AGENT_BROWSER_GUIDE).toContain(must);
   });

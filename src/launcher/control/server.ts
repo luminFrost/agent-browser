@@ -8,7 +8,8 @@ export const LOOPBACK = '127.0.0.1';
 
 export interface ControlHandlers {
   /** label은 정리한 세션 이름(없으면 이름 없음) */
-  createSession(opts?: { label?: string }): Promise<{ id: string; browserUrl?: string; label?: string }>;
+  /** asleep: 잠든 채 시작한다(붙잡은 세션, 작업 20261203-session-sleep S1) */
+  createSession(opts?: { label?: string; asleep?: boolean }): Promise<{ id: string; browserUrl?: string; label?: string }>;
   /** 세션을 닫는다. 없는 세션이면 false */
   closeSession(id: string): Promise<boolean>;
   /** 살아 있는 세션 id와 이름 */
@@ -35,7 +36,7 @@ export async function startControlServer(token: string, port: number, handlers: 
   const hold = async (req: IncomingMessage, res: ServerResponse, label: string | undefined) => {
     const state: { gone: boolean; id?: string } = { gone: false };
     res.on('close', () => { state.gone = true; if (state.id) handlers.closeSession(state.id).catch(() => undefined); });
-    const session = await handlers.createSession({ label });
+    const session = await handlers.createSession({ label, asleep: true });
     state.id = session.id;
     if (state.gone) { await handlers.closeSession(session.id).catch(() => undefined); return; }
     res.writeHead(201, { 'content-type': 'application/x-ndjson' });

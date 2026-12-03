@@ -5,7 +5,7 @@ interface HumanState { tabs: HumanTabView[]; activeId: number | null; canGoBack:
 interface HumanApprovalView { id: string; sessionId: string; host: string; kind: 'form' | 'download'; detail?: string; expiresAt: number }
 /** 북마크(카드 20261125-bookmarks): 링크는 url, 폴더는 children */
 interface HumanBookmark { id: string; title: string; url?: string; icon?: string; children?: HumanBookmark[] }
-interface HumanSessionView { sessionId: string; label?: string; tabs: HumanTabView[]; activeId: number | null }
+interface HumanSessionView { sessionId: string; label?: string; tabs: HumanTabView[]; activeId: number | null; asleep?: boolean; lastActivity?: number }
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 전역 Window 확장(preload가 연 humanApi)이라 선언만 있다
 interface Window {
   humanApi: {
@@ -352,8 +352,9 @@ interface Window {
     let editInput: HTMLInputElement | null = null;
     sessionsEl.replaceChildren(...sessions.map((s) => {
       const li = document.createElement('li');
-      li.className = 'session' + (s.sessionId === shown ? ' viewing' : '');
+      li.className = 'session' + (s.sessionId === shown ? ' viewing' : '') + (s.asleep ? ' asleep' : '');
       li.dataset.sessionId = s.sessionId;
+      li.dataset.asleep = s.asleep ? '1' : '0';
       const header = document.createElement('header');
       const name = document.createElement('div');
       name.className = 'name';
@@ -402,15 +403,31 @@ interface Window {
       stop.className = 'stop';
       stop.textContent = '멈추기';
       stop.addEventListener('click', () => { stop.disabled = true; api.command({ cmd: 'stopSession', sessionId: s.sessionId }); });
-      // 보기: 왼쪽 영역에 이 세션의 탭을 보인다. 보는 중이면 내 탭으로 돌아간다
+      // 보기: 왼쪽 영역에 이 세션의 탭을 보인다. 보는 중이면 내 탭으로 돌아간다. 잠든 세션은 볼 탭이 없다
       const view = document.createElement('button');
       view.className = 'view';
       view.textContent = s.sessionId === shown ? '보는 중' : '보기';
+      view.disabled = s.asleep === true && s.sessionId !== shown;
       view.addEventListener('click', () => api.command({ cmd: 'view', sessionId: s.sessionId === shown ? null : s.sessionId }));
       const buttons = document.createElement('div');
       buttons.className = 'buttons';
       buttons.append(view, stop);
       header.append(name, buttons);
+      // 깨어 있음·잠듦과 마지막 에이전트 활동 시각(작업 20261203-session-sleep S6)
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const state = document.createElement('span');
+      state.className = 'state';
+      state.textContent = s.asleep ? '잠듦' : '깨어 있음';
+      state.title = s.asleep ? '탭을 닫아 둔 세션. 에이전트가 다시 쓰면 저절로 깨어난다' : '';
+      meta.append(state);
+      if (s.lastActivity !== undefined) {
+        const at = document.createElement('span');
+        at.className = 'last-activity';
+        const d = new Date(s.lastActivity);
+        at.textContent = `마지막 활동 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        meta.append(at);
+      }
       const urls = document.createElement('ul');
       urls.append(...s.tabs.map((t) => {
         const u = document.createElement('li');
@@ -418,7 +435,7 @@ interface Window {
         u.textContent = t.url || 'about:blank';
         return u;
       }));
-      li.append(header, urls);
+      li.append(header, meta, urls);
       return li;
     }));
     if (editInput) {
@@ -427,6 +444,7 @@ interface Window {
       input.setSelectionRange(input.value.length, input.value.length);
     }
   };
+  byId<HTMLButtonElement>('sleep-idle').addEventListener('click', () => api.command({ cmd: 'sleepIdle' }));
   api.onSessions((payload) => {
     lastSessions = payload;
     renderSessions();

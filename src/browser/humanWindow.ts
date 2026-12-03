@@ -100,6 +100,8 @@ export interface HumanWindow {
 export interface HumanWindowEvents {
   /** 사람이 패널에서 멈추기를 눌렀다 */
   stopSession(sessionId: string): void;
+  /** 쉬는 세션 모두 잠재우기(작업 20261203-session-sleep S6) */
+  sleepIdle(): void;
   /** 사람이 승인 요청에 답했다 */
   decide(id: string, allow: boolean): void;
   /** 사람이 패널에서 세션 이름을 바꿨다 */
@@ -492,6 +494,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     if (event.sender !== win.webContents || !isHumanUiUrl(event.senderFrame?.url, uiUrl)) return;
     switch (c.cmd) {
       case 'stopSession': return events.stopSession(c.sessionId);
+      case 'sleepIdle': return events.sleepIdle();
       case 'decide': return events.decide(c.id, c.allow);
       case 'view':
         // 사람이 "내 탭으로"(또는 보던 세션의 보기를 다시 눌러) 내 화면을 고르면 따라 보기를 끈다(F4)
