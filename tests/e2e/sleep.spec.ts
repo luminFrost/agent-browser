@@ -16,12 +16,27 @@ const SHORT_IDLE_MS = 1_500;
 const WATCH_MS = SHORT_IDLE_MS * 3;
 /** 잠들기를 기다리는 최대 시간 */
 const SLEEP_WITHIN_MS = SHORT_IDLE_MS * 4;
+/** 잠든 뒤 에이전트 연결이 끊기기를 기다리는 최대 시간 */
+const CLOSE_WITHIN_MS = 2_000;
+/** 사람이 끈 뒤 앱이 끝나기를 기다리는 최대 시간 */
+const QUIT_WITHIN_MS = 10_000;
+/** 패널 버튼(모두 잠재우기)이 듣는 최대 시간 */
+const BUTTON_WITHIN_MS = 5_000;
+/** S6: 활동 시각을 패널에 보내는 간격이 짧도록(기준의 1/4) 잡되, 시험 중에 저절로 잠들지 않을 만큼 긴 기준 */
+const PANEL_IDLE_MS = 8_000;
+/** 드문 실패 길 시험: 브라우저 답 기다림을 짧게 하고, 브라우저 답은 그보다 늦춘다 */
+const SHORT_REPLY_MS = 1_000;
+const SLOW_REPLY_MS = 3_000;
+/** 확인 필요 세션이 맞춰져 잠들기까지(늦은 답 + 살핌 + 기준) */
+const RECONCILE_WITHIN_MS = SLOW_REPLY_MS + SLEEP_WITHIN_MS;
 
 let app: RunningApp | undefined;
 let server: TestServer;
 const cleanups: (() => void)[] = [];
 test.beforeEach(async () => { server = await startTestServer(); });
+const TEST_ENV = ['AGENT_BROWSER_TEST_WAKE_DELAY_MS', 'AGENT_BROWSER_TEST_SLEEP_DELAY_MS', 'AGENT_BROWSER_TEST_WAKE_FAIL_ONCE'];
 test.afterEach(async () => {
+  for (const k of TEST_ENV) delete process.env[k];
   for (const c of cleanups.splice(0)) c();
   await app?.stop();
   app = undefined;
@@ -83,7 +98,7 @@ test('S1: 붙잡은 세션은 잠든 채 시작한다 — browserUrl이 오고, 
   const { info } = await hold();
   expect(info.browserUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//);
   const r = await waitFor(() => row(info.id), '패널의 세션 줄');
-  expect(r).toMatchObject({ asleep: true, state: '잠듦', tabs: 0 });
+  expect(r).toMatchObject({ asleep: true, state: '잠듦', tabs: 0, activity: '' }); // 에이전트 활동이 없으면 시각을 보이지 않는다
   expect(await listed()).toContain(info.id);
   expect(await sessionIds(app)).toContain(info.id);
   const after = (await app.rawCdp.send('Target.getTargets')).targetInfos as { type: string }[];
@@ -136,7 +151,7 @@ test('S3: 명령이 계속 오면 잠들지 않고, 기준 시간 동안 없으�
   expect((await row(info.id))?.asleep, '명령이 오는 동안은 깨어 있음').toBe(false);
   const closed = new Promise<void>((r) => c.ws.once('close', () => r()));
   await waitAsleep(info.id, true);
-  await Promise.race([closed, new Promise((_, fail) => setTimeout(() => fail(new Error('에이전트 연결이 끊기지 않음')), 2_000))]);
+  await Promise.race([closed, new Promise((_, fail) => setTimeout(() => fail(new Error('에이전트 연결이 끊기지 않음')), CLOSE_WITHIN_MS))]);
   expect(await listed()).toContain(info.id);
 });
 
@@ -189,19 +204,30 @@ test('S5: 허용을 기다리는 폼 제출이 있으면 잠들지 않는다', a
 });
 
 test('S6: 패널에 깨어 있음·잠듦과 마지막 활동 시각이 보이고, "쉬는 세션 모두 잠재우기"는 보는 세션을 건너뛴다. 잠든 세션의 멈추기는 세션을 끝낸다', async () => {
-  app = await launch({ idleSleepMs: 60_000 });
+  app = await launch({ idleSleepMs: PANEL_IDLE_MS });
   const a = await hold();
   const b = await hold();
-  await connect(a.info);
-  await connect(b.info);
-  const ra = await waitAsleep(a.info.id, false);
+  const ca = await connect(a.info);
+  const cb = await connect(b.info);
+  await waitAsleep(a.info.id, false);
   await waitAsleep(b.info.id, false);
-  expect(ra.activity).toMatch(/^마지막 활동 \d{2}:\d{2}$/);
+  // 깨어 있는 세션은 에이전트가 명령을 보내면 마지막 활동 시각이 보인다
+  await cb.send('Target.getTargets');
+  await waitFor(async () => /^마지막 활동 \d{2}:\d{2}$/.test((await row(b.info.id))?.activity ?? '') || undefined, 'b의 마지막 활동 표시');
   await view(b.info.id);
+  await waitFor(async () => (await evaluate<boolean>(app!, (await humanUi(app!)).targetId, `document.querySelector('#sessions li.session[data-session-id="${b.info.id}"]').classList.contains('viewing')`)) || undefined, 'b를 보는 중');
+  // a는 명령 바로 뒤에(활동 시각을 패널에 보내기 전에) 잠재운다: 잠든 줄에도 그 활동 시각이 남아야 한다
+  expect((await row(a.info.id))?.activity, 'a는 아직 활동 시각이 없음(전제)').toBe('');
+  await ca.send('Target.getTargets');
   const ui = (await humanUi(app)).targetId;
   await evaluate(app, ui, `document.querySelector('#sleep-idle').click()`);
-  await waitAsleep(a.info.id, true, 5_000);
-  expect((await row(b.info.id))?.asleep, '보는 세션은 건너뜀').toBe(false);
+  await waitAsleep(a.info.id, true, BUTTON_WITHIN_MS);
+  // 보는 세션은 건너뛴다: 한동안 지켜본다
+  const watchUntil = Date.now() + SHORT_IDLE_MS;
+  while (Date.now() < watchUntil) {
+    expect((await row(b.info.id))?.asleep, '보는 세션은 건너뜀').toBe(false);
+    await new Promise((r) => setTimeout(r, SHORT_IDLE_MS / 10));
+  }
   const ra2 = await row(a.info.id);
   expect(ra2).toMatchObject({ state: '잠듦', view: false });
   expect(ra2!.activity).toMatch(/^마지막 활동 \d{2}:\d{2}$/);
@@ -223,7 +249,53 @@ test('S7: 잠든 세션도 붙잡은 연결이 끊기면 끝나고, 잠든 세�
   const exited = app.exited;
   const before = (await app.request({ type: 'quitPrompts' }, 'quitPrompts')).count;
   await app.request({ type: 'humanQuit', via: 'menu' }, 'done').catch(() => undefined);
-  await Promise.race([exited, new Promise((_, fail) => setTimeout(() => fail(new Error('잠든 세션만 있는데 꺼지지 않음(물었음)')), 10_000))]);
+  await Promise.race([exited, new Promise((_, fail) => setTimeout(() => fail(new Error('잠든 세션만 있는데 꺼지지 않음(물었음)')), QUIT_WITHIN_MS))]);
   expect(before).toBe(0);
   app = undefined;
+});
+
+// 드문 실패 길(사람 결정 2026-12-03): 요청이 실패해도 런처와 브라우저의 잠듦 상태가 맞춰진다
+test('깨우기 답이 늦어 실패해도(시간 초과) 그 세션은 나중에 잠들고, 다시 접속하면 깨어난다', async () => {
+  process.env.AGENT_BROWSER_TEST_WAKE_DELAY_MS = String(SLOW_REPLY_MS);
+  app = await launch({ idleSleepMs: SHORT_IDLE_MS, replyTimeoutMs: SHORT_REPLY_MS });
+  const { info } = await hold();
+  await waitAsleep(info.id, true);
+  expect((await fetch(`${info.browserUrl}json/version`)).status, '깨우기 시간 초과').toBe(503);
+  await waitAsleep(info.id, false, RECONCILE_WITHIN_MS); // 브라우저는 늦게라도 깨어난다(전제)
+  await waitAsleep(info.id, true, RECONCILE_WITHIN_MS); // 런처가 실제 상태를 알아 쉬면 잠재운다
+  const c = await connect(info);
+  expect((await pages(c)).length).toBe(1);
+});
+
+test('잠재우기 답이 늦어 실패해도(시간 초과) 브라우저가 잠들었으면 에이전트 연결을 끊고, 다시 접속하면 깨어난다', async () => {
+  process.env.AGENT_BROWSER_TEST_SLEEP_DELAY_MS = String(SLOW_REPLY_MS);
+  app = await launch({ idleSleepMs: SHORT_IDLE_MS, replyTimeoutMs: SHORT_REPLY_MS });
+  const { info } = await hold();
+  const c = await connect(info);
+  await waitAsleep(info.id, false);
+  let isClosed = false;
+  c.ws.once('close', () => { isClosed = true; });
+  await waitAsleep(info.id, true); // 브라우저는 잠들었다(런처는 답을 못 받음)
+  // 에이전트가 계속 명령을 보내도(쉬지 않아도) 런처가 실제 상태를 알아 연결을 끊는다
+  const until = Date.now() + RECONCILE_WITHIN_MS;
+  while (!isClosed && Date.now() < until) {
+    if (c.ws.readyState === c.ws.OPEN) void c.call('Target.getTargets').catch(() => undefined);
+    await new Promise((r) => setTimeout(r, SHORT_IDLE_MS / 5));
+  }
+  expect(isClosed, '에이전트 연결이 끊김').toBe(true);
+  const again = await connect(info);
+  expect((await pages(again)).length).toBe(1);
+  expect((await row(info.id))?.asleep).toBe(false);
+});
+
+test('깨우다가 첫 탭 만들기가 실패하면 잠듦으로 돌아가고, 다음 접속에 깨어난다', async () => {
+  process.env.AGENT_BROWSER_TEST_WAKE_FAIL_ONCE = '1';
+  app = await launch({ idleSleepMs: 60_000 });
+  const { info } = await hold();
+  await waitAsleep(info.id, true);
+  expect((await fetch(`${info.browserUrl}json/version`)).status, '첫 탭 실패').toBe(503);
+  expect(await row(info.id)).toMatchObject({ asleep: true, tabs: 0 });
+  expect(await listed()).toContain(info.id);
+  expect((await fetch(`${info.browserUrl}json/version`)).status).toBe(200);
+  expect((await waitAsleep(info.id, false)).tabs).toBe(1);
 });

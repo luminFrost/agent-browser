@@ -23,16 +23,20 @@ export const dueForSleep = (sessions: SleepCandidate[], now: number, limitMs: nu
  * 세션 하나의 쉬는 상태. lastActivity: 마지막 에이전트 CDP 메시지(패널에 보인다), idleSince: 세기 기준(막힌 동안 미룬다),
  * blocked: 잠재우려다 막혔다(보는 중·허용 대기)
  */
-export interface IdleState { asleep: boolean; lastActivity: number; idleSince: number; blocked: boolean }
+export interface IdleState { asleep: boolean; lastActivity: number; idleSince: number; blocked: boolean; unsure?: boolean }
 
 /**
- * 살필 때 할 일(S3·S5): 막힌 세션은 아직 막혔는지 다시 묻고(recheck), 막히지 않은 쉬는 세션은 잠재운다(sleep).
+ * 살필 때 할 일(S3·S5): 요청이 실패해 상태가 불확실한 세션은 브라우저에 실제 상태를 묻고(reconcile),
+ * 막힌 세션은 아직 막혔는지 다시 묻고(recheck), 막히지 않은 쉬는 세션은 잠재운다(sleep).
  * busy(깨우기·잠재우기·묻는 중)인 세션은 건너뛴다
  */
-export function planTick(sessions: [string, IdleState & { busy: boolean }][], now: number, limitMs: number): { recheck: string[]; sleep: string[] } {
-  const recheck = sessions.filter(([, s]) => s.blocked && !s.asleep && !s.busy).map(([id]) => id);
-  const sleep = dueForSleep(sessions.filter(([, s]) => !s.blocked && !s.busy).map(([id, s]) => ({ id, asleep: s.asleep, lastActivity: s.lastActivity, idleSince: s.idleSince })), now, limitMs);
-  return { recheck, sleep };
+export function planTick(sessions: [string, IdleState & { busy: boolean }][], now: number, limitMs: number): { reconcile: string[]; recheck: string[]; sleep: string[] } {
+  const free = sessions.filter(([, s]) => !s.busy);
+  const reconcile = free.filter(([, s]) => s.unsure).map(([id]) => id);
+  const sure = free.filter(([, s]) => !s.unsure);
+  const recheck = sure.filter(([, s]) => s.blocked && !s.asleep).map(([id]) => id);
+  const sleep = dueForSleep(sure.filter(([, s]) => !s.blocked).map(([id, s]) => ({ id, asleep: s.asleep, lastActivity: s.lastActivity, idleSince: s.idleSince })), now, limitMs);
+  return { reconcile, recheck, sleep };
 }
 
 /**

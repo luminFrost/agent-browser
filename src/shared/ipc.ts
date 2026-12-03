@@ -56,7 +56,9 @@ export type LauncherCommand =
   /** 세션을 잠재운다: 잠재워도 되면(sleepGuard) 탭 묶음을 닫고 패널에 잠듦으로 남긴다(S3·S5). onlyCheck면 잠재우지 않고 막혔는지만 답한다 */
   | { type: 'sleepSession'; sessionId: string; onlyCheck?: boolean }
   /** 세션의 마지막 에이전트 활동 시각(ms). 패널에 보인다(S6) */
-  | { type: 'sessionActivity'; sessionId: string; at: number };
+  | { type: 'sessionActivity'; sessionId: string; at: number }
+  /** 세션의 실제 잠듦 상태(런처의 요청이 실패한 뒤 맞추려고 묻는다) */
+  | { type: 'sessionState'; sessionId: string };
 
 export type LauncherToBrowser = LauncherCommand & { rid?: number };
 
@@ -91,6 +93,7 @@ export type BrowserReply =
   | { type: 'quitPrompts'; count: number; text: string }
   /** sleepSession의 답: slept가 false면 잠재우지 않았다(reason: 보는 중·허용 대기·없는 세션) */
   | { type: 'sleepResult'; slept: boolean; reason?: string }
+  | { type: 'sessionState'; state: 'awake' | 'asleep' | 'none' }
   /**
    * active: 찾는 탭이 있는지(닫으면 false), searched: findInPage를 부른 탭이 어느 묶음에 있는지(사람 탭 묶음이면 human,
    * 세션 묶음이면 session, 차례대로 같은 것은 한 번), cleared: 찾던 탭에 stopFindInPage('clearSelection')를 부른 횟수

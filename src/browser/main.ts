@@ -50,6 +50,22 @@ const order: string[] = [];
 const activity = new Map<string, number>();
 /** 잠재우느라 닫는 중인 세션: 닫혀도 세션을 끝내지 않는다(sessionClosed를 보내지 않음) */
 const fallingAsleep = new Set<string>();
+/**
+ * 시험용(묶은 앱은 읽지 않는다): 드문 실패 길을 일으킨다. 깨우기·잠재우기 답을 한 번 늦추거나, 깨울 때 첫 탭을 한 번 실패시킨다
+ * (작업 20261203-session-sleep, 사람 결정 2026-12-03)
+ */
+const testOnce = new Set<string>();
+const testDelay = async (what: 'wake' | 'sleep') => {
+  const ms = app.isPackaged ? undefined : Number(process.env[what === 'wake' ? 'AGENT_BROWSER_TEST_WAKE_DELAY_MS' : 'AGENT_BROWSER_TEST_SLEEP_DELAY_MS']);
+  if (!ms || testOnce.has(what)) return;
+  testOnce.add(what);
+  await new Promise((r) => setTimeout(r, ms));
+};
+const testWakeFail = () => {
+  if (app.isPackaged || process.env.AGENT_BROWSER_TEST_WAKE_FAIL_ONCE !== '1' || testOnce.has('wakeFail')) return false;
+  testOnce.add('wakeFail');
+  return true;
+};
 const forgetSession = (sessionId: string) => {
   sleeping.delete(sessionId);
   activity.delete(sessionId);
@@ -346,12 +362,17 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       if (m.onlyCheck) return { type: 'sleepResult', slept: false };
       fallingAsleep.add(m.sessionId);
       agent.close(); // 탭마다 tabRemoved를 알리고 closed가 잠듦으로 남긴다
+      await testDelay('sleep');
       return { type: 'sleepResult', slept: true };
     }
     case 'sessionActivity':
+      // 끝난 세션에 늦게 온 알림은 버린다(지울 곳이 없어 쌓이지 않게)
+      if (!agents.has(m.sessionId) && !sleeping.has(m.sessionId)) return { type: 'done' };
       activity.set(m.sessionId, m.at);
       refreshPanel();
       return { type: 'done' };
+    case 'sessionState':
+      return { type: 'sessionState', state: agents.has(m.sessionId) ? 'awake' : sleeping.has(m.sessionId) ? 'asleep' : 'none' };
     case 'shownTab':
       return shownTab();
     case 'attention':
@@ -463,7 +484,8 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       if (existing) return { type: 'sessionCreated', sessionId: m.sessionId, targetId: await existing.ready };
       if (!human || human.win.isDestroyed()) return { type: 'error', message: '사람 창이 없다' };
       // 잠든 세션을 깨울 때는 이름(사람이 바꾼 것 포함)을 그대로 둔다
-      if (m.label !== undefined && !sleeping.has(m.sessionId)) labels.set(m.sessionId, m.label);
+      const waking = sleeping.has(m.sessionId);
+      if (m.label !== undefined && !waking) labels.set(m.sessionId, m.label);
       const host = human;
       // 세션마다 창을 띄우지 않고 사람 창 안에 탭 묶음을 둔다(spec-embedded-sessions, ADR-0009)
       const agent = createAgentSession(m.sessionId, host.win, CONTENT_AREA, {
@@ -492,10 +514,18 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
       agents.set(m.sessionId, agent);
       // 탭 묶음을 만든 뒤에 잠듦에서 뺀다(만들다 실패하면 잠든 줄이 그대로 남게)
       if (!sleeping.delete(m.sessionId)) order.push(m.sessionId);
-      activity.set(m.sessionId, Date.now());
       host.addSession(m.sessionId, agent.tabs);
       refreshPanel();
-      const targetId = await agent.ready; // 첫 탭의 tabAdded가 sessionCreated보다 먼저 가게 한다
+      let targetId: string;
+      try {
+        if (waking && testWakeFail()) throw new Error('시험: 첫 탭 만들기 실패');
+        targetId = await agent.ready; // 첫 탭의 tabAdded가 sessionCreated보다 먼저 가게 한다
+      } catch (e) {
+        // 깨우다가 첫 탭이 실패했다: 잠듦으로 되돌린다(다음 접속에 다시 깨운다, 작업 20261203-session-sleep)
+        if (waking) { fallingAsleep.add(m.sessionId); agent.close(); }
+        throw e;
+      }
+      if (waking) await testDelay('wake');
       return { type: 'sessionCreated', sessionId: m.sessionId, targetId };
     }
     case 'newTab': {

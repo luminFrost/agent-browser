@@ -148,7 +148,8 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
    * 깨우기·잠재우기는 세션마다 한 번에 하나씩: 잠드는 중에 온 접속은 잠든 뒤 깨운다
    */
   /** blocked: 잠재우려다 막혔다(보는 중·허용 대기). 막힘이 풀릴 때까지 살필 때마다 다시 묻고, 풀린 때부터 다시 센다(S5) */
-  interface Life { scope: SessionScope; asleep: boolean; queue: Serial; sentActivity: number; blocked?: boolean; idleSince: number }
+  /** unsure: 깨우기·잠재우기 요청이 실패해(답 시간 초과 등) 브라우저 상태를 모른다. 다음 살필 때 묻는다 */
+  interface Life { scope: SessionScope; asleep: boolean; queue: Serial; sentActivity: number; blocked?: boolean; idleSince: number; unsure?: boolean }
   const life = new Map<string, Life>();
   const idleLimit = options.idleSleepMs ?? IDLE_SLEEP_MS;
   const serial = (l: Life, work: () => Promise<void>): Promise<void> => l.queue.run(work);
@@ -158,10 +159,11 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
     if (!l) return Promise.resolve();
     return serial(l, async () => {
       if (!l.asleep || life.get(id) !== l) return;
-      const created = await request({ type: 'createSession', sessionId: id, ...(labels.has(id) ? { label: labels.get(id) } : {}) }, 'sessionCreated');
+      const created = await request({ type: 'createSession', sessionId: id, ...(labels.has(id) ? { label: labels.get(id) } : {}) }, 'sessionCreated')
+        .catch((e: unknown) => { l.unsure = true; throw e; });
       await added(id, created.targetId);
       l.asleep = false;
-      l.scope.lastActivity = l.idleSince = Date.now();
+      l.idleSince = Date.now();
     });
   };
   /** 세션을 잠재운다. 브라우저가 잠재워도 된다고 하면(보는 중·허용 대기가 아님) 탭이 닫히고, 에이전트 연결을 끊는다(S3·S5) */
@@ -172,12 +174,28 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
       if (l.asleep || life.get(id) !== l) return;
       // 쉬어서 잠재우는 길: 고른 뒤 차례를 기다리는 사이에 에이전트가 움직였으면 그만둔다
       if (onlyIfIdle && Date.now() - idleFrom({ lastActivity: l.scope.lastActivity, idleSince: l.idleSince }) < idleLimit) return;
-      const r = await request({ type: 'sleepSession', sessionId: id }, 'sleepResult');
+      const r = await request({ type: 'sleepSession', sessionId: id }, 'sleepResult')
+        .catch((e: unknown) => { l.unsure = true; throw e; });
       if (!r.slept) { blockAnswer(l, r.reason); return; } // 막힌 동안은 세지 않는다: 풀린 뒤부터 다시 센다
-      l.asleep = true;
-      for (const c of [...l.scope.connections]) c.close();
+      fellAsleep(id, l);
     });
   };
+  /** 잠들었다: 에이전트 연결을 끊고, 아직 패널에 못 보낸 마지막 활동 시각을 보낸다(잠든 세션은 살필 때 건너뛰므로) */
+  const fellAsleep = (id: string, l: Life) => {
+    l.asleep = true;
+    for (const c of [...l.scope.connections]) c.close();
+    if (l.scope.lastActivity !== l.sentActivity) {
+      l.sentActivity = l.scope.lastActivity;
+      request({ type: 'sessionActivity', sessionId: id, at: l.sentActivity }, 'done').catch(() => undefined);
+    }
+  };
+  /** 요청이 실패한 뒤: 브라우저의 실제 상태로 맞춘다. 깨어 있으면 지금부터 세어 나중에 잠재운다 */
+  const reconcile = (id: string, l: Life): Promise<void> => serial(l, async () => {
+    const { state } = await request({ type: 'sessionState', sessionId: id }, 'sessionState');
+    l.unsure = false;
+    if (state === 'asleep' && !l.asleep) fellAsleep(id, l);
+    if (state === 'awake' && l.asleep) { l.asleep = false; l.idleSince = Date.now(); }
+  });
   const blockAnswer = (l: Life, reason: string | undefined) => {
     const a = answerBlock(reason, Date.now());
     l.blocked = a.blocked;
@@ -188,11 +206,12 @@ export async function startApp(options: StartOptions): Promise<RunningApp> {
     const now = Date.now();
     const all = [...life.entries()];
     for (const [id, l] of all) {
-      if (l.asleep || l.queue.busy || l.scope.lastActivity === l.sentActivity) continue;
+      if (l.asleep || l.queue.busy || l.scope.lastActivity === 0 || l.scope.lastActivity === l.sentActivity) continue;
       l.sentActivity = l.scope.lastActivity;
       request({ type: 'sessionActivity', sessionId: id, at: l.sentActivity }, 'done').catch(() => undefined);
     }
-    const plan = planTick(all.map(([id, l]) => [id, { asleep: l.asleep, lastActivity: l.scope.lastActivity, idleSince: l.idleSince, blocked: l.blocked === true, busy: l.queue.busy }]), now, idleLimit);
+    const plan = planTick(all.map(([id, l]) => [id, { asleep: l.asleep, lastActivity: l.scope.lastActivity, idleSince: l.idleSince, blocked: l.blocked === true, unsure: l.unsure === true, busy: l.queue.busy }]), now, idleLimit);
+    for (const id of plan.reconcile) reconcile(id, life.get(id)!).catch(() => undefined);
     // 막혔던 세션: 아직 막혔는지 묻는다. 막혔으면 세기를 미루고, 풀렸으면 지금부터 센다
     for (const id of plan.recheck) {
       const l = life.get(id)!;
