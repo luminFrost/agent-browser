@@ -3,8 +3,11 @@
 
 export interface AuthRequest {
   isHuman: boolean;
-  /** 페이지 이동 요청인가(Electron AuthenticationResponseDetails.isRequestForNavigation) */
-  isNavigation: boolean;
+  /**
+   * 탭 본문(main frame)의 이동 요청인가. Electron의 isRequestForNavigation은 iframe 이동도 참이라 그대로 쓰지 않는다
+   * (관문이 본문 이동 주소를 따라가 가린다, 자체 검토 1회차)
+   */
+  isMainFrameNavigation: boolean;
   isProxy: boolean;
   requestUrl: string;
   /** 지금 탭의 주소(주소창 사이트) */
@@ -24,7 +27,7 @@ const originOf = (url: string): string | undefined => {
  */
 export function authDecision(r: AuthRequest): 'ask' | 'deny' {
   if (!r.isHuman) return 'deny';
-  if (r.isNavigation || r.isProxy) return 'ask';
+  if (r.isMainFrameNavigation || r.isProxy) return 'ask';
   const page = originOf(r.pageUrl);
   return page !== undefined && page === originOf(r.requestUrl) ? 'ask' : 'deny';
 }
@@ -35,12 +38,12 @@ export interface AuthView { host: string; proxy: boolean; insecure: boolean; tex
 const DEFAULT_PORTS = new Set([80, 443]);
 
 /** 실제로 요청한 host(프록시면 프록시 host)와 http 경고(표 5·8) */
-export function authView(info: { isProxy: boolean; host: string; port: number; realm: string }, requestUrl: string): AuthView {
+export function authView(info: { isProxy: boolean; host: string; port: number; realm: string; scheme: string }, requestUrl: string): AuthView {
   const host = info.port && !DEFAULT_PORTS.has(info.port) ? `${info.host}:${info.port}` : info.host;
-  const insecure = !info.isProxy && requestUrl.startsWith('http:');
-  const text = info.isProxy
-    ? `프록시 ${host}에서 아이디와 비밀번호를 요구합니다`
-    : `${host}에서 아이디와 비밀번호를 요구합니다${insecure ? ' · 암호화되지 않은 연결' : ''}`;
+  // 프록시는 연결 방식(http·https)을 알 수 없어, 값이 그대로 가는 기본 인증(basic)이면 경고한다(자체 검토 1회차)
+  const insecure = info.isProxy ? info.scheme.toLowerCase() === 'basic' : requestUrl.startsWith('http:');
+  const warn = insecure ? ' · 암호화되지 않은 연결' : '';
+  const text = info.isProxy ? `프록시 ${host}에서 아이디와 비밀번호를 요구합니다${warn}` : `${host}에서 아이디와 비밀번호를 요구합니다${warn}`;
   return { host, proxy: info.isProxy, insecure, text };
 }
 

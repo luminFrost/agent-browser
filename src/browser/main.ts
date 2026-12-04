@@ -141,7 +141,7 @@ const shownTab = (): BrowserReply => {
   const s = human.shown();
   const focused = s.focusedContentsId;
   const focusedSession = focused === undefined ? null : [...agents.values()].find((a) => a.contentsIds.has(focused))?.sessionId ?? null;
-  const extra = { windowFullScreen: s.windowFullScreen, ...(s.htmlFullscreen !== undefined ? { htmlFullscreen: s.htmlFullscreen } : {}), ...(s.viewBounds ? { viewBounds: s.viewBounds } : {}) };
+  const extra = { ...(s.focusedContentsId !== undefined ? { focusedContentsId: s.focusedContentsId } : {}), windowFullScreen: s.windowFullScreen, ...(s.htmlFullscreen !== undefined ? { htmlFullscreen: s.htmlFullscreen } : {}), ...(s.viewBounds ? { viewBounds: s.viewBounds } : {}) };
   if (s.view === 'human') return { type: 'shownTab', view: 'human', exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount, ...extra };
   const targetId = s.contentsId === undefined ? undefined : agents.get(s.sessionId)?.targetIds.get(s.contentsId);
   return { type: 'shownTab', view: 'session', sessionId: s.sessionId, ...(targetId ? { targetId } : {}), exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount, ...extra };

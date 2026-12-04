@@ -10,22 +10,31 @@ export interface AuthGateOptions {
 }
 
 export function installAuthGate(prompts: AuthPrompts, options: AuthGateOptions): void {
-  /** 기다리는 동안 탭이 다른 문서로 가거나 닫히면 그 탭의 인증은 취소(A7). 탭마다 한 번만 붙인다 */
-  const watched = new Set<number>();
-  const watch = (wc: Electron.WebContents) => {
-    if (watched.has(wc.id)) return;
-    watched.add(wc.id);
+  /**
+   * 탭마다 진행 중인 본문(main frame) 이동 주소. Electron의 isRequestForNavigation은 iframe 이동도 참이라,
+   * 인증 요청 주소가 이것과 같을 때만 본문 이동으로 본다(표 4, 자체 검토 1회차)
+   */
+  const mainNav = new Map<number, string>();
+  const noHash = (url: string) => url.split('#')[0];
+  app.on('web-contents-created', (_e, wc) => {
     const id = wc.id;
-    wc.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) prompts.cancelTab(id); });
-    wc.once('destroyed', () => { watched.delete(id); prompts.cancelTab(id); });
-  };
+    wc.on('did-start-navigation', (d) => {
+      if (!d.isMainFrame || d.isSameDocument) return;
+      mainNav.set(id, noHash(d.url));
+      prompts.cancelTab(id); // 기다리는 동안 다른 문서로 가면 취소(A7)
+    });
+    wc.on('did-redirect-navigation', (d) => { if (d.isMainFrame) mainNav.set(id, noHash(d.url)); });
+    wc.on('did-navigate', () => mainNav.delete(id));
+    wc.on('did-fail-load', (_ev, _code, _desc, _url, isMainFrame) => { if (isMainFrame) mainNav.delete(id); });
+    wc.once('destroyed', () => { mainNav.delete(id); prompts.cancelTab(id); });
+  });
 
   app.on('login', (event, wc, details, authInfo, callback) => {
     const isHuman = wc !== null && options.isHuman(wc.id);
-    const decision = authDecision({ isHuman, isNavigation: details.isRequestForNavigation, isProxy: authInfo.isProxy, requestUrl: details.url, pageUrl: wc?.getURL() ?? '' });
+    const isMainFrameNavigation = wc !== null && details.isRequestForNavigation && mainNav.get(wc.id) === noHash(details.url);
+    const decision = authDecision({ isHuman, isMainFrameNavigation, isProxy: authInfo.isProxy, requestUrl: details.url, pageUrl: wc?.getURL() ?? '' });
     if (decision === 'deny' || wc === null) return; // 막지 않으면 Electron이 취소한다(401·407 페이지)
     event.preventDefault();
-    watch(wc);
     prompts.add(wc.id, authView(authInfo, details.url), callback);
   });
 }

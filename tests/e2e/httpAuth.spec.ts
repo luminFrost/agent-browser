@@ -107,6 +107,16 @@ test('A3·표 4: 다른 origin 하위 요청의 인증은 묻지 않고, 같은 
   await go(`${server.base}/auth-sub?which=same`);
   await authShown('같은 origin 이미지는 묻기');
   await cancel();
+
+  // iframe 이동(자체 검토 1회차): Electron은 iframe 이동도 '이동'으로 알린다. 다른 origin iframe은 묻지 않는다
+  const before = server.hits.filter((h) => h === 'GET /auth').length;
+  await go(`${server.base}/auth-sub?which=otherframe`);
+  await waitFor(async () => server.hits.filter((h) => h === 'GET /auth').length > before, '전제: iframe 요청이 실제로 갔다');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect((await authBand()).visible).toBe(false);
+  await go(`${server.base}/auth-sub?which=sameframe`);
+  await authShown('같은 origin iframe은 묻기');
+  await cancel();
 });
 
 test('A4·표 7: 로그인은 앱을 켠 동안 기억하고, 다시 켜면 다시 묻고, 비밀번호는 프로필 파일에 없다', async () => {
@@ -244,4 +254,24 @@ test('A8·표 8: 인증을 요구하는 프록시는 "프록시"와 프록시 �
     test.info().annotations.push({ type: '프록시 에이전트', description: String(res?.status()) });
     expect((await authBand()).visible).toBe(false);
   } finally { await proxy.close(); }
+});
+
+// 자체 검토 1회차: 띠가 뜨면 키보드가 페이지가 아니라 띠의 아이디 칸으로 가고, 답한 뒤에는 탭으로 돌아온다(dev.md I-027: 시작 상태는 페이지 포커스)
+test('A1: 페이지에 포커스가 있을 때 띠가 뜨면 아이디 칸으로 포커스가 오고, 사람이 친 값이 띠에 들어가며 Esc로 취소된다. 답한 뒤 포커스는 탭으로', async () => {
+  app = await launch({ hidden: false });
+  await go(`${server.base}/a`);
+  const tab = await waitFor(async () => (await targets(app)).find((t) => t.url === `${server.base}/a`), '탭');
+  await waitFor(() => page<boolean>(tab.targetId, `document.readyState === 'complete'`), '다 열림');
+  await app.request({ type: 'humanKey', key: 'Shift', target: 'tab' }, 'done'); // 사람이 페이지를 눌러 둔 것과 같다
+  await waitFor(async () => { const s = await shown(app); return !s.focusedUi && s.focusedContentsId !== undefined ? s : undefined; }, '전제: 페이지에 포커스');
+  const tabContents = (await shown(app)).focusedContentsId;
+
+  await page(tab.targetId, `void (new Image().src = '/auth/img')`); // 같은 origin 하위 요청이 인증을 요구
+  await authShown('띠');
+  await waitFor(async () => (await shown(app)).focusedUi, 'UI로 포커스');
+  await waitFor(() => ui<boolean>(`document.activeElement?.id === 'auth-user'`), '아이디 칸에 커서');
+  await app.request({ type: 'humanKey', key: 'Escape', target: 'ui' }, 'done');
+  await authGone('Esc로 취소');
+  await waitFor(async () => { const s = await shown(app); return !s.focusedUi && s.focusedContentsId === tabContents ? s : undefined; }, '포커스가 탭으로 돌아옴');
+  expect(authHits()).toEqual([]);
 });

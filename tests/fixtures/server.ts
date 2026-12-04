@@ -124,7 +124,12 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
       // 인증 없는 페이지 안에 같은 origin(127.0.0.1)과 다른 origin(localhost)의 인증 이미지. which=same|other
       case '/auth-sub': {
         const port = (req.headers.host ?? '').split(':')[1];
-        const src = url.searchParams.get('which') === 'other' ? `http://localhost:${port}/auth/img` : '/auth/img';
+        const which = url.searchParams.get('which');
+        if (which === 'otherframe' || which === 'sameframe') {
+          const frame = which === 'otherframe' ? `http://localhost:${port}/auth` : '/auth';
+          return res.end(html('Auth sub', `<iframe id="f" src="${frame}"></iframe>`));
+        }
+        const src = which === 'other' ? `http://localhost:${port}/auth/img` : '/auth/img';
         return res.end(html('Auth sub', `<img id="i" src="${src}">`));
       }
       default: res.statusCode = 404; return res.end(html('404', 'not found'));

@@ -6,36 +6,41 @@ const PAGE = 'https://hr.example.com/home';
 
 describe('authDecision: 누구에게 묻나', () => {
   it('표 1: 에이전트 탭은 언제나 거부', () => {
-    expect(authDecision({ isHuman: false, isNavigation: true, isProxy: false, requestUrl: PAGE, pageUrl: PAGE })).toBe('deny');
-    expect(authDecision({ isHuman: false, isNavigation: false, isProxy: true, requestUrl: PAGE, pageUrl: PAGE })).toBe('deny');
+    expect(authDecision({ isHuman: false, isMainFrameNavigation: true, isProxy: false, requestUrl: PAGE, pageUrl: PAGE })).toBe('deny');
+    expect(authDecision({ isHuman: false, isMainFrameNavigation: false, isProxy: true, requestUrl: PAGE, pageUrl: PAGE })).toBe('deny');
   });
   it('A1 내 탭의 페이지 이동은 묻는다(다른 사이트로 가는 이동도)', () => {
-    expect(authDecision({ isHuman: true, isNavigation: true, isProxy: false, requestUrl: 'https://other.example.com/', pageUrl: PAGE })).toBe('ask');
+    expect(authDecision({ isHuman: true, isMainFrameNavigation: true, isProxy: false, requestUrl: 'https://other.example.com/', pageUrl: PAGE })).toBe('ask');
   });
   it('표 4: 하위 요청은 주소창 사이트와 같은 origin만 묻고 다른 origin은 거부', () => {
-    expect(authDecision({ isHuman: true, isNavigation: false, isProxy: false, requestUrl: 'https://hr.example.com/img.png', pageUrl: PAGE })).toBe('ask');
-    expect(authDecision({ isHuman: true, isNavigation: false, isProxy: false, requestUrl: 'https://evil.example.com/img.png', pageUrl: PAGE })).toBe('deny');
-    expect(authDecision({ isHuman: true, isNavigation: false, isProxy: false, requestUrl: 'http://hr.example.com/img.png', pageUrl: PAGE })).toBe('deny'); // 스킴이 다르면 다른 origin
-    expect(authDecision({ isHuman: true, isNavigation: false, isProxy: false, requestUrl: 'https://hr.example.com/x', pageUrl: '' })).toBe('deny');
+    expect(authDecision({ isHuman: true, isMainFrameNavigation: false, isProxy: false, requestUrl: 'https://hr.example.com/img.png', pageUrl: PAGE })).toBe('ask');
+    expect(authDecision({ isHuman: true, isMainFrameNavigation: false, isProxy: false, requestUrl: 'https://evil.example.com/img.png', pageUrl: PAGE })).toBe('deny');
+    expect(authDecision({ isHuman: true, isMainFrameNavigation: false, isProxy: false, requestUrl: 'http://hr.example.com/img.png', pageUrl: PAGE })).toBe('deny'); // 스킴이 다르면 다른 origin
+    expect(authDecision({ isHuman: true, isMainFrameNavigation: false, isProxy: false, requestUrl: 'https://hr.example.com/x', pageUrl: '' })).toBe('deny');
+  });
+  it('표 4: iframe 이동(본문 이동이 아님)은 하위 요청처럼 같은 origin만 묻는다(자체 검토 1회차)', () => {
+    expect(authDecision({ isHuman: true, isMainFrameNavigation: false, isProxy: false, requestUrl: 'https://evil.example.com/login', pageUrl: PAGE })).toBe('deny');
+    expect(authDecision({ isHuman: true, isMainFrameNavigation: false, isProxy: false, requestUrl: 'https://hr.example.com/frame', pageUrl: PAGE })).toBe('ask');
   });
   it('표 8: 내 탭의 프록시 인증은 묻는다', () => {
-    expect(authDecision({ isHuman: true, isNavigation: false, isProxy: true, requestUrl: 'https://evil.example.com/', pageUrl: PAGE })).toBe('ask');
+    expect(authDecision({ isHuman: true, isMainFrameNavigation: false, isProxy: true, requestUrl: 'https://evil.example.com/', pageUrl: PAGE })).toBe('ask');
   });
 });
 
 describe('authView: 띠에 보일 것(표 5·8)', () => {
   it('요청한 host와 http 경고', () => {
-    expect(authView({ isProxy: false, host: 'intra.example.com', port: 80, realm: 'HR' }, 'http://intra.example.com/a'))
+    expect(authView({ isProxy: false, host: 'intra.example.com', port: 80, realm: 'HR', scheme: 'basic' }, 'http://intra.example.com/a'))
       .toEqual({ host: 'intra.example.com', proxy: false, insecure: true, text: 'intra.example.com에서 아이디와 비밀번호를 요구합니다 · 암호화되지 않은 연결' });
-    expect(authView({ isProxy: false, host: 'intra.example.com', port: 443, realm: 'HR' }, 'https://intra.example.com/a').insecure).toBe(false);
+    expect(authView({ isProxy: false, host: 'intra.example.com', port: 443, realm: 'HR', scheme: 'basic' }, 'https://intra.example.com/a').insecure).toBe(false);
   });
   it('기본이 아닌 포트는 host에 붙인다', () => {
-    expect(authView({ isProxy: false, host: '127.0.0.1', port: 4100, realm: '' }, 'http://127.0.0.1:4100/auth').host).toBe('127.0.0.1:4100');
+    expect(authView({ isProxy: false, host: '127.0.0.1', port: 4100, realm: '', scheme: 'basic' }, 'http://127.0.0.1:4100/auth').host).toBe('127.0.0.1:4100');
   });
-  it('프록시는 "프록시"와 프록시 host', () => {
-    const v = authView({ isProxy: true, host: 'proxy.corp', port: 8080, realm: 'p' }, 'https://site.example.com/');
-    expect(v).toMatchObject({ host: 'proxy.corp:8080', proxy: true, insecure: false });
-    expect(v.text).toBe('프록시 proxy.corp:8080에서 아이디와 비밀번호를 요구합니다');
+  it('프록시는 "프록시"와 프록시 host. 기본 인증(basic)이면 값이 그대로 가므로 경고한다(자체 검토 1회차)', () => {
+    const v = authView({ isProxy: true, host: 'proxy.corp', port: 8080, realm: 'p', scheme: 'basic' }, 'https://site.example.com/');
+    expect(v).toMatchObject({ host: 'proxy.corp:8080', proxy: true, insecure: true });
+    expect(v.text).toBe('프록시 proxy.corp:8080에서 아이디와 비밀번호를 요구합니다 · 암호화되지 않은 연결');
+    expect(authView({ isProxy: true, host: 'proxy.corp', port: 8080, realm: 'p', scheme: 'negotiate' }, 'https://site.example.com/').insecure).toBe(false);
   });
 });
 

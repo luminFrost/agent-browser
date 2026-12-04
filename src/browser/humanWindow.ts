@@ -185,6 +185,25 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     return { ...tabs.state(), viewing: null, zoom: active ? zoomPercent(factorOf(active)) : 100, ...band };
   };
   const sendToolbar = () => { if (!win.isDestroyed()) win.webContents.send('human:state', toolbarState()); };
+  /**
+   * 인증 띠의 키보드(작업 20261204-http-auth A1, 자체 검토 1회차): 띠가 새로 뜨면 사람 창 UI로 포커스를 옮겨 아이디·비밀번호가
+   * 페이지로 가지 않게 하고, 답해서 띠가 사라지면 보이는 탭으로 돌려준다. 키 이벤트 안에서 바로 옮기면 먹히지 않아 미룬다(ADR-0009 3-1)
+   */
+  let focusedAuthId: number | undefined;
+  const moveAuthFocus = (authId: number | undefined) => {
+    if (authId === focusedAuthId) return;
+    const had = focusedAuthId !== undefined;
+    focusedAuthId = authId;
+    if (authId !== undefined) {
+      humanFocus = win.webContents;
+      setImmediate(() => { if (!win.isDestroyed()) win.webContents.focus(); });
+    } else if (had) {
+      const tab = currentShownView()?.webContents;
+      if (!tab) return;
+      humanFocus = tab;
+      setImmediate(() => { if (!tab.isDestroyed()) tab.focus(); });
+    }
+  };
 
   /**
    * 보이지 않는 세션의 활성 탭은 숨기면 그리지 않아 에이전트의 클릭·스크린샷이 멈춘다(E4). 다른 탭 view에 완전히 덮여도
@@ -761,7 +780,9 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     permissionChanged: () => {
       // 전체 화면인 탭이 권한을 물으면 띠가 덮여 답할 수 없다. 나가서 띠를 보인다(자체 검토 1회차)
       if (pageFullscreen && (events.permissionPrompt?.(pageFullscreen.id) || events.authPrompt?.(pageFullscreen.id))) exitPage(pageFullscreen);
-      sendToolbar();
+      const state = toolbarState();
+      moveAuthFocus(state.auth?.id);
+      if (!win.isDestroyed()) win.webContents.send('human:state', state);
     },
     tabFocused,
     sessionRightClick,
