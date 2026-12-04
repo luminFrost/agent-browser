@@ -1,0 +1,247 @@
+import { test, expect, chromium, type Browser, type Page } from '@playwright/test';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { launch, createSession, humanUi, evaluate, targets, waitFor, shown, tempDir, CdpClient } from './helpers';
+import { startTestServer, startAuthProxy, AUTH_USER, AUTH_PASSWORD, type TestServer } from '../fixtures/server';
+import type { RunningApp } from '../../src/launcher/app';
+
+// 작업 20261204-http-auth (docs/spec-http-auth.md A1~A9, 막을 것 표 1~9)
+/** 멈추지 않고 이 안에 끝나야 한다(A2) */
+const QUICK_MS = 2_000;
+/** 띠가 뜨지 않는다고 볼 때 기다리는 시간 */
+const NO_BAND_WAIT_MS = 1_000;
+/** macOS 창 전체 화면 애니메이션이 끝나기를 기다리는 시간(spec-site-permissions 알려진 한계) */
+const FULLSCREEN_SETTLE_MS = 1_500;
+
+let app: RunningApp;
+let server: TestServer;
+const opened: Browser[] = [];
+test.beforeEach(async () => { server = await startTestServer(); });
+test.afterEach(async () => {
+  for (const b of opened.splice(0)) await b.close().catch(() => undefined);
+  await app?.stop();
+  await server.close();
+});
+
+const ui = async <T>(expr: string) => evaluate<T>(app, (await humanUi(app)).targetId, expr);
+const go = (url: string) => ui(`(() => { const i = document.querySelector('#address'); i.value = ${JSON.stringify(url)}; i.form.requestSubmit(); })()`);
+const page = <T>(targetId: string, expr: string) => evaluate<T>(app, targetId, expr);
+const titleOf = async (url: string) => (await targets(app)).find((t) => t.url === url && t.type === 'page')?.title;
+
+interface Band { visible: boolean; host?: string; text?: string }
+const authBand = () => ui<Band>(`(() => { const b = document.querySelector('#auth'); return { visible: !!b && !b.hidden, host: b?.dataset.host, text: b?.querySelector('.text')?.textContent }; })()`);
+const authShown = (what: string) => waitFor(async () => { const b = await authBand(); return b.visible ? b : undefined; }, what);
+const authGone = (what: string) => waitFor(async () => !(await authBand()).visible, what);
+const permBand = () => ui<boolean>(`!document.querySelector('#permission').hidden`);
+/** 띠에 입력하고 로그인을 누른다(사람이 친 것과 같이 칸에 값을 넣는다) */
+const login = (user: string, password: string) => ui(`(() => {
+  document.querySelector('#auth-user').value = ${JSON.stringify(user)};
+  document.querySelector('#auth-password').value = ${JSON.stringify(password)};
+  document.querySelector('#auth .login').click(); })()`);
+const cancel = () => ui(`document.querySelector('#auth .cancel').click()`);
+const authHits = () => server.hits.filter((h) => h.startsWith('AUTH '));
+
+async function agentPage(): Promise<Page> {
+  const s = await createSession(app);
+  const b = await chromium.connectOverCDP(s.browserUrl);
+  opened.push(b);
+  return b.contexts()[0].pages()[0];
+}
+
+test('A1: 내 탭이 인증을 요구받으면 띠로 묻고, 틀리면 다시 묻고, 맞으면 페이지가 열린다', async () => {
+  app = await launch();
+  const host = new URL(server.base).host;
+  await go(`${server.base}/auth`);
+  const b = await authShown('인증 띠');
+  expect(b.host).toBe(host);
+  expect(b.text).toContain(host);
+  expect(b.text).toContain('암호화되지 않은 연결'); // http
+  await login(AUTH_USER, 'wrong');
+  await waitFor(async () => authHits().includes('AUTH bad /auth'), '서버가 틀린 값을 받음');
+  await authShown('틀리면 다시 묻기');
+  await login(AUTH_USER, AUTH_PASSWORD);
+  await waitFor(async () => (await titleOf(`${server.base}/auth`)) === 'Authed', '페이지가 열림');
+  expect(authHits()).toContain('AUTH ok /auth');
+  await authGone('띠 사라짐');
+});
+
+test('A1: 취소하거나 입력 칸에서 Esc를 누르면 401 페이지가 보이고 띠가 사라진다', async () => {
+  app = await launch();
+  await go(`${server.base}/auth`);
+  await authShown('인증 띠');
+  await cancel();
+  await authGone('취소하면 띠 사라짐');
+  await waitFor(async () => (await titleOf(`${server.base}/auth`)) === 'Unauthorized', '401 페이지');
+
+  // 불러오는 중에는 새로고침 버튼이 멈추기(✕)다(작업 20261202-shortcuts). 다 열린 뒤 누른다
+  await waitFor(() => ui<boolean>(`document.querySelector('#loading').hidden`), '401 페이지 다 열림');
+  await ui(`document.querySelector('#reload').click()`);
+  await authShown('다시 열면 다시 묻기');
+  await ui(`document.querySelector('#auth-password').focus()`);
+  await app.request({ type: 'humanKey', key: 'Escape', target: 'ui' }, 'done');
+  await authGone('Esc면 띠 사라짐');
+  expect(authHits()).toEqual([]); // 값을 보내지 않았다
+});
+
+test('A2·표 1: 에이전트 탭은 묻지 않고 곧바로 401로 끝난다', async () => {
+  app = await launch();
+  await humanUi(app);
+  const p = await agentPage();
+  const t0 = Date.now();
+  const res = await p.goto(`${server.base}/auth`);
+  expect(Date.now() - t0).toBeLessThan(QUICK_MS);
+  expect(res?.status()).toBe(401);
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect((await authBand()).visible).toBe(false);
+  expect(authHits()).toEqual([]);
+});
+
+test('A3·표 4: 다른 origin 하위 요청의 인증은 묻지 않고, 같은 origin 하위 요청은 묻는다', async () => {
+  app = await launch();
+  await go(`${server.base}/auth-sub?which=other`);
+  await waitFor(async () => (await titleOf(`${server.base}/auth-sub?which=other`)) === 'Auth sub', '다른 origin 페이지');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect((await authBand()).visible).toBe(false);
+  expect(server.hits.some((h) => h.startsWith('GET /auth/img'))).toBe(true); // 전제: 이미지 요청이 실제로 갔다
+
+  await go(`${server.base}/auth-sub?which=same`);
+  await authShown('같은 origin 이미지는 묻기');
+  await cancel();
+});
+
+test('A4·표 7: 로그인은 앱을 켠 동안 기억하고, 다시 켜면 다시 묻고, 비밀번호는 프로필 파일에 없다', async () => {
+  const profile = tempDir();
+  app = await launch({ userDataDir: profile });
+  await go(`${server.base}/auth`);
+  await authShown('처음 묻기');
+  await login(AUTH_USER, AUTH_PASSWORD);
+  await waitFor(async () => (await titleOf(`${server.base}/auth`)) === 'Authed', '페이지가 열림');
+  // 새 탭에서 다시 열어도 묻지 않는다
+  await ui(`document.querySelector('#new-tab').click()`);
+  await go(`${server.base}/auth?again=1`);
+  await waitFor(async () => (await titleOf(`${server.base}/auth?again=1`)) === 'Authed', '다시 열어도 묻지 않고 열림');
+  expect((await authBand()).visible).toBe(false);
+  await app.stop();
+
+  const files: string[] = [];
+  const walk = (dir: string) => { for (const f of readdirSync(dir)) { const p = join(dir, f); if (statSync(p).isDirectory()) walk(p); else files.push(p); } };
+  walk(profile);
+  expect(files.length).toBeGreaterThan(0); // 전제: 프로필에 파일이 있다
+  const leaked = files.filter((f) => readFileSync(f).includes(AUTH_PASSWORD));
+  expect(leaked).toEqual([]);
+
+  app = await launch({ userDataDir: profile });
+  await go(`${server.base}/auth`);
+  await authShown('다시 켜면 다시 묻기');
+  await cancel();
+});
+
+test('A5·표 2: 에이전트는 사람 창 UI를 볼 수 없고, 사람이 입력한 값이 에이전트 CDP에 나타나지 않는다', async () => {
+  app = await launch();
+  await humanUi(app);
+  const s = await createSession(app);
+  const ws = ((await (await fetch(s.browserUrl + 'json/version')).json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl;
+  const agent = await CdpClient.connect(ws);
+  try {
+    await agent.send('Target.setDiscoverTargets', { discover: true });
+    await go(`${server.base}/auth`);
+    await authShown('인증 띠');
+    await login(AUTH_USER, AUTH_PASSWORD);
+    await waitFor(async () => (await titleOf(`${server.base}/auth`)) === 'Authed', '페이지가 열림');
+    const { targetInfos } = await agent.send('Target.getTargets') as { targetInfos: { url: string }[] };
+    expect(targetInfos.length).toBeGreaterThan(0); // 전제: 에이전트가 자기 탭은 본다
+    expect(targetInfos.some((t) => t.url.includes('/renderer/human/'))).toBe(false);
+    expect(targetInfos.some((t) => t.url.startsWith(server.base))).toBe(false); // 사람 탭도 보이지 않는다
+    expect(JSON.stringify(agent.events)).not.toContain(AUTH_PASSWORD);
+  } finally { agent.close(); }
+});
+
+test('표 3(알려진 한계): 사람이 내 탭에서 로그인하면 에이전트 탭도 그 인증으로 같은 페이지를 연다(묻지는 않는다)', async () => {
+  app = await launch();
+  await go(`${server.base}/auth`);
+  await authShown('인증 띠');
+  await login(AUTH_USER, AUTH_PASSWORD);
+  await waitFor(async () => (await titleOf(`${server.base}/auth`)) === 'Authed', '페이지가 열림');
+  const p = await agentPage();
+  const res = await p.goto(`${server.base}/auth`);
+  // 재현 결과(2026-12-04): 같은 저장소의 인증 기억을 함께 써서 에이전트 탭도 열린다. 쿠키 공유와 같은 알려진 한계(목표 문서 표 3)
+  expect(res?.status()).toBe(200);
+  expect(await p.title()).toBe('Authed');
+  expect((await authBand()).visible).toBe(false); // 에이전트 탭은 묻지 않는다
+});
+
+test('A6·표 9: 전체 화면인 내 탭이 인증을 요구받으면 전체 화면을 나가 띠를 보인다', async () => {
+  app = await launch({ hidden: false });
+  await go(`${server.base}/a`);
+  const h = await waitFor(async () => (await targets(app)).find((t) => t.url === `${server.base}/a`), '탭');
+  await waitFor(() => page<boolean>(h.targetId, `document.readyState === 'complete'`), '다 열림');
+  expect(await page(h.targetId, `document.documentElement.requestFullscreen().then(() => 'ok', (e) => e.name)`)).toBe('ok');
+  await waitFor(async () => { const s = await shown(app); return (process.platform !== 'darwin' || s.windowFullScreen) && s.htmlFullscreen !== undefined ? s : undefined; }, '전체 화면');
+  await new Promise((r) => setTimeout(r, FULLSCREEN_SETTLE_MS));
+  await page(h.targetId, `void (new Image().src = '/auth/img')`);
+  await waitFor(async () => { const s = await shown(app); return s.htmlFullscreen === undefined && (s.viewBounds?.y ?? 0) > 0 ? s : undefined; }, '전체 화면을 나감');
+  await authShown('띠가 보임');
+  await cancel();
+});
+
+test('A6: 권한 띠가 기다리는 동안 온 인증은 권한 띠에 답한 뒤 보인다', async () => {
+  process.env.AGENT_BROWSER_TEST_FAKE_MEDIA = '1';
+  try {
+    app = await launch();
+  } finally { delete process.env.AGENT_BROWSER_TEST_FAKE_MEDIA; }
+  await go(`${server.base}/a`);
+  const h = await waitFor(async () => (await targets(app)).find((t) => t.url === `${server.base}/a`), '탭');
+  await waitFor(() => page<boolean>(h.targetId, `document.readyState === 'complete'`), '다 열림');
+  await page(h.targetId, `void navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => undefined)`);
+  await waitFor(permBand, '권한 띠');
+  await page(h.targetId, `void (new Image().src = '/auth/img')`);
+  await waitFor(async () => server.hits.includes('GET /auth/img'), '전제: 인증 요청이 왔다');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect((await authBand()).visible).toBe(false); // 권한 띠가 먼저
+  expect(await permBand()).toBe(true);
+  await ui(`document.querySelector('#permission .deny').click()`);
+  await authShown('권한 띠에 답한 뒤 인증 띠');
+  expect(await permBand()).toBe(false);
+  await cancel();
+});
+
+test('A7: 띠가 떠 있는 동안 다른 주소로 가거나 탭을 닫으면 사라지고, 다른 탭에 갔다 오면 다시 보인다', async () => {
+  app = await launch();
+  await go(`${server.base}/auth`);
+  await authShown('띠');
+  await go(`${server.base}/b`);
+  await authGone('다른 주소로 가면 사라짐');
+  await waitFor(async () => (await titleOf(`${server.base}/b`)) === 'Page B', 'B로 이동');
+
+  await go(`${server.base}/auth`);
+  await authShown('다시 띠');
+  await ui(`document.querySelector('#new-tab').click()`);
+  await authGone('새 탭에서는 숨음');
+  await ui(`document.querySelectorAll('#tabs .tab')[0].click()`);
+  await authShown('돌아오면 다시 보임');
+  await ui(`document.querySelectorAll('#tabs .tab')[0].querySelector('.close').click()`);
+  await authGone('탭을 닫으면 사라짐');
+  expect(authHits()).toEqual([]);
+});
+
+test('A8·표 8: 인증을 요구하는 프록시는 "프록시"와 프록시 주소로 묻고, 맞으면 페이지가 열린다. 에이전트 탭은 거부', async () => {
+  const proxy = await startAuthProxy();
+  process.env.AGENT_BROWSER_TEST_PROXY = proxy.url;
+  try {
+    app = await launch();
+  } finally { delete process.env.AGENT_BROWSER_TEST_PROXY; }
+  try {
+    await go(`${server.base}/a`);
+    const b = await authShown('프록시 띠');
+    expect(b.text).toContain('프록시');
+    expect(b.host).toBe(new URL(proxy.url).host);
+    await login(AUTH_USER, AUTH_PASSWORD);
+    await waitFor(async () => (await titleOf(`${server.base}/a`)) === 'Page A', '프록시를 거쳐 열림');
+    expect(proxy.hits.some((h) => h.startsWith('ok '))).toBe(true);
+
+    const p = await agentPage();
+    const res = await p.goto(`${server.base}/b`).catch(() => null);
+    test.info().annotations.push({ type: '프록시 에이전트', description: String(res?.status()) });
+    expect((await authBand()).visible).toBe(false);
+  } finally { await proxy.close(); }
+});

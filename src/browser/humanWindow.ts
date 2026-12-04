@@ -138,6 +138,10 @@ export interface HumanWindowEvents {
   permissionPrompt?(contentsId: number | undefined): { id: number; host: string; text: string } | undefined;
   /** 사람이 사이트 권한 띠에 답했다 */
   permissionAnswer?(id: number, allow: boolean): void;
+  /** 이 내 탭이 묻는 아이디·비밀번호(작업 20261204-http-auth) */
+  authPrompt?(contentsId: number | undefined): { id: number; host: string; text: string; proxy: boolean; insecure: boolean } | undefined;
+  authLogin?(id: number, username: string, password: string): void;
+  authCancel?(id: number): void;
 }
 
 /** 따라 보기 설정을 읽고 남기는 곳(프로필의 settings.json) */
@@ -175,7 +179,10 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     if (strip) return { ...strip.viewState(), viewing, ...(viewingLabel !== undefined ? { viewingLabel } : {}), zoom: 100 };
     const active = activeHuman();
     const permission = events.permissionPrompt?.(active?.id);
-    return { ...tabs.state(), viewing: null, zoom: active ? zoomPercent(factorOf(active)) : 100, ...(permission ? { permission } : {}) };
+    const auth = events.authPrompt?.(active?.id);
+    // 같은 자리의 띠라 하나만: 먼저 온 것(번호가 작은 것)부터(작업 20261204-http-auth A6)
+    const band = permission && auth ? (permission.id < auth.id ? { permission } : { auth }) : { ...(permission ? { permission } : {}), ...(auth ? { auth } : {}) };
+    return { ...tabs.state(), viewing: null, zoom: active ? zoomPercent(factorOf(active)) : 100, ...band };
   };
   const sendToolbar = () => { if (!win.isDestroyed()) win.webContents.send('human:state', toolbarState()); };
 
@@ -294,7 +301,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   const enterPageFullscreen = (contents: Electron.WebContents) => {
     if (viewing !== null || tabs.shownContentsId() !== contents.id) return exitPage(contents);
     // 띠나 승인 요청이 이미 기다리면 들어가지 않는다: 전체 화면 탭이 그것을 덮어 답할 수 없게 된다(자체 검토 2회차)
-    if (events.permissionPrompt?.(contents.id) || lastApprovals.length > 0) return exitPage(contents);
+    if (events.permissionPrompt?.(contents.id) || events.authPrompt?.(contents.id) || lastApprovals.length > 0) return exitPage(contents);
     pageFullscreen = contents;
     tabs.setFullWindow(contents.id);
   };
@@ -570,6 +577,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       case 'findClose': return closeFind();
       case 'zoomReset': return changeZoom(0);
       case 'permissionAnswer': return typeof c.id === 'number' ? events.permissionAnswer?.(c.id, c.allow === true) : undefined;
+      case 'authLogin': return typeof c.id === 'number' && typeof c.username === 'string' && typeof c.password === 'string' ? events.authLogin?.(c.id, c.username, c.password) : undefined;
+      case 'authCancel': return typeof c.id === 'number' ? events.authCancel?.(c.id) : undefined;
     }
     if (viewing !== null) {
       // 세션을 보는 중에는 읽기 전용이다(E3). 탭 막대에서 보는 탭을 고르는 것만 된다. 주인의 활성 탭은 바꾸지 않는다.
@@ -751,7 +760,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     restack,
     permissionChanged: () => {
       // 전체 화면인 탭이 권한을 물으면 띠가 덮여 답할 수 없다. 나가서 띠를 보인다(자체 검토 1회차)
-      if (pageFullscreen && events.permissionPrompt?.(pageFullscreen.id)) exitPage(pageFullscreen);
+      if (pageFullscreen && (events.permissionPrompt?.(pageFullscreen.id) || events.authPrompt?.(pageFullscreen.id))) exitPage(pageFullscreen);
       sendToolbar();
     },
     tabFocused,

@@ -10,6 +10,15 @@ export interface TestServer {
 
 const html = (title: string, body: string) => `<!doctype html><title>${title}</title><body>${body}</body>`;
 
+/** 기본 인증 시험 계정(작업 20261204-http-auth). 시험 전용 값이다 */
+export const AUTH_USER = 'hr-user';
+export const AUTH_PASSWORD = 'pw-7f3k-only-in-tests';
+/** Authorization 헤더가 시험 계정이면 true, 없으면 undefined, 틀리면 false */
+const basicOk = (header: string | undefined): boolean | undefined => {
+  if (!header?.startsWith('Basic ')) return undefined;
+  return Buffer.from(header.slice(6), 'base64').toString() === `${AUTH_USER}:${AUTH_PASSWORD}`;
+};
+
 const readBody = (req: IncomingMessage) => new Promise<string>((ok) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => ok(b)); });
 
 /** 로컬 테스트 서버. 127.0.0.1의 빈 포트에 뜬다. */
@@ -99,6 +108,25 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
         res.setHeader('content-disposition', 'attachment; filename="data.bin"');
         return res.end(Buffer.alloc(200_000, 1));
       }
+      // 작업 20261204-http-auth: 기본 인증을 요구하는 페이지와 하위 요청. 받은 인증 결과를 hits에 남긴다("AUTH ok"/"AUTH bad")
+      case '/auth':
+      case '/auth/img': {
+        const ok = basicOk(req.headers.authorization);
+        if (ok !== undefined) hits.push(`AUTH ${ok ? 'ok' : 'bad'} ${url.pathname}`);
+        if (!ok) {
+          res.statusCode = 401;
+          res.setHeader('www-authenticate', 'Basic realm="test-realm"');
+          return res.end(html('Unauthorized', 'need login'));
+        }
+        if (url.pathname === '/auth/img') { res.setHeader('content-type', 'image/png'); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64')); }
+        return res.end(html('Authed', `welcome ${AUTH_USER}`));
+      }
+      // 인증 없는 페이지 안에 같은 origin(127.0.0.1)과 다른 origin(localhost)의 인증 이미지. which=same|other
+      case '/auth-sub': {
+        const port = (req.headers.host ?? '').split(':')[1];
+        const src = url.searchParams.get('which') === 'other' ? `http://localhost:${port}/auth/img` : '/auth/img';
+        return res.end(html('Auth sub', `<img id="i" src="${src}">`));
+      }
       default: res.statusCode = 404; return res.end(html('404', 'not found'));
     }
   });
@@ -109,4 +137,29 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
     hits,
     close: () => new Promise((ok) => { server.closeAllConnections(); server.close(() => ok()); }),
   };
+}
+
+/**
+ * 인증을 요구하는 HTTP 프록시(작업 20261204-http-auth A8). Proxy-Authorization이 시험 계정이면 대상 주소로 넘기고, 아니면 407.
+ * 일반 GET만 다룬다(CONNECT 없음)
+ */
+export async function startAuthProxy(): Promise<{ url: string; hits: string[]; close(): Promise<void> }> {
+  const hits: string[] = [];
+  const server: Server = createServer((req, res) => {
+    const ok = basicOk(req.headers['proxy-authorization']);
+    hits.push(`${ok === undefined ? 'none' : ok ? 'ok' : 'bad'} ${req.url}`);
+    if (!ok) {
+      res.statusCode = 407;
+      res.setHeader('proxy-authenticate', 'Basic realm="proxy-realm"');
+      return res.end('proxy auth required');
+    }
+    fetch(req.url ?? '').then(async (r) => {
+      res.statusCode = r.status;
+      r.headers.forEach((v, k) => { if (k !== 'content-encoding' && k !== 'transfer-encoding' && k !== 'content-length') res.setHeader(k, v); });
+      res.end(Buffer.from(await r.arrayBuffer()));
+    }, () => { res.statusCode = 502; res.end('bad gateway'); });
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  const { port } = server.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${port}`, hits, close: () => new Promise((ok) => { server.closeAllConnections(); server.close(() => ok()); }) };
 }
