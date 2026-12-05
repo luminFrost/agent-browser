@@ -127,10 +127,13 @@ interface Window {
    */
   let authInterrupted = false;
   let authAnswered = false;
+  /** 띠가 보일 때의 활성 탭. 사람이 탭을 바꿔 띠가 가려진 것은 끊긴 것이 아니다(검증 5회차 m1) */
+  let authTab: number | null = null;
   document.addEventListener('pointerdown', () => { authInterrupted = false; }, true);
-  const showAuth = (a: HumanState['auth']) => {
+  const showAuth = (a: HumanState['auth'], activeId: number | null) => {
     const fresh = (a?.id ?? null) !== authId;
-    if (fresh && authId !== null && !authAnswered && authEl.contains(document.activeElement)) authInterrupted = true;
+    if (fresh && authId !== null && !authAnswered && activeId === authTab && authEl.contains(document.activeElement)) authInterrupted = true;
+    authTab = activeId;
     if (fresh) authAnswered = false;
     authId = a?.id ?? null;
     authEl.hidden = !a;
@@ -172,7 +175,7 @@ interface Window {
 
   api.onState((s) => {
     showPermission(s.permission);
-    showAuth(s.auth);
+    showAuth(s.auth, s.activeId);
     // 보기 대상이 바뀌면(세션 ↔ 내 탭) 주소창에 남은 값·포커스를 버린다. 끝난 세션 주소로 내 탭이 이동하지 않게
     const switched = viewing !== s.viewing;
     viewing = s.viewing;

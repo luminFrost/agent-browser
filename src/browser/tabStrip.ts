@@ -51,6 +51,8 @@ export interface TabStripOptions {
   followResize?: boolean;
   /** 탭이 키보드 포커스를 받았다(창 주인이 보이지 않는 탭에서 포커스를 되찾는다) */
   onTabFocus?(view: WebContentsView): void;
+  /** 페이지가 띄운 새 탭(window.open)을 앞으로 가져올까. 없으면 가져온다 */
+  activatePopup?(): boolean;
   /**
    * 페이지 전체 화면(requestFullscreen)이 창을 키우지 않고 그 탭 안에서만 꽉 채운다(세션 탭, 작업 20261203-site-permissions P1).
    * 없으면 Electron이 창을 OS 전체 화면으로 하고(Esc로 나감), 사람 창이 그 탭을 창 전체에 놓는다(P4)
@@ -343,7 +345,7 @@ export class TabStrip {
         // Electron은 opener와 이어진 webContents를 options.webContents로 넘긴다(타입 정의에는 없다)
         const opened = (options as { webContents?: Electron.WebContents }).webContents;
         const view = new WebContentsView({ webContents: opened, webPreferences: this.webPreferences() } as Electron.WebContentsViewConstructorOptions);
-        this.adopt(view);
+        this.adopt(view, undefined, this.options.activatePopup?.() ?? true);
         return view.webContents;
       },
     }));

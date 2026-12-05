@@ -525,11 +525,12 @@ test('검증 3회차 M2: 기다리던 요청이 끊겨도 띠가 쌓이지 않�
 });
 
 // 검증 4회차 표 12(사람 결정 "막는다"): 사람이 답하지 않았는데 페이지 때문에 띠가 사라지거나 바뀌면, 치던 글자가 그 페이지나 새 띠로 가지 않는다
-async function evilBand(then: 'stop' | 'again') {
-  app = await launch({ hidden: false });
-  await go(`${server.base}/auth-evil?then=${then}`);
+async function evilBand(then: 'stop' | 'again' | 'popup' | 'focus' | 'wait', options: { keepFollow?: boolean } = {}) {
+  app = await launch({ hidden: false, ...options });
+  const evilBase = server.base.replace('127.0.0.1', 'localhost'); // 나쁜 페이지는 다른 사이트
+  await go(`${evilBase}/auth-evil?then=${then}`);
   await authShown('나쁜 페이지가 연 인증 이동의 띠');
-  const tabContents = await waitFor(async () => (await targets(app)).find((t) => t.url.startsWith(`${server.base}/auth-evil`)), '전제: 탭에 이전 문서(나쁜 페이지)가 남아 있다');
+  const tabContents = await waitFor(async () => (await targets(app)).find((t) => t.url.startsWith(`${evilBase}/auth-evil`)), '전제: 탭에 이전 문서(나쁜 페이지)가 남아 있다');
   await waitFor(() => ui<boolean>(`document.activeElement?.id === 'auth-user'`), '전제: 아이디 칸에 커서');
   await ui(`(() => { document.querySelector('#auth-user').value = 'hr-user'; document.querySelector('#auth-password').focus(); document.querySelector('#auth-password').value = 'pw-7f'; })()`); // 비밀번호를 치는 중
   await waitFor(() => ui<boolean>(`document.activeElement?.id === 'auth-password'`), '전제: 비밀번호 칸에 커서');
@@ -560,4 +561,58 @@ test('표 12: 비밀번호를 치는 중에 페이지가 띠를 바꿔 다시 �
   await go(`${server.base}/auth?next=1`);
   await authShown('다음 띠');
   await waitFor(() => ui<boolean>(`document.activeElement?.id === 'auth-user'`), '다시 아이디 칸에 커서');
+});
+
+// 검증 5회차 표 13(사람 결정 "원칙 하나로 막기"): 띠가 보이는 동안 키보드 포커스는 사람이 직접 옮길 때만 움직인다
+const stillTyping = async () => {
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  const s = await shown(app);
+  expect(s.view).toBe('human');
+  expect(s.focusedUi).toBe(true);
+  expect((await authBand()).visible).toBe(true);
+  expect(await ui<string>(`document.activeElement?.id ?? ''`)).toBe('auth-password');
+};
+
+test('표 13: 띠에 치는 중에 에이전트가 움직여도 따라 보기로 화면·포커스가 넘어가지 않고, 답한 뒤에는 다시 따라간다', async () => {
+  await evilBand('wait', { keepFollow: true });
+  const agent = await agentPage();
+  await agent.goto(`${server.base}/b`);
+  await stillTyping();
+  await cancel();
+  await authGone('취소');
+  await agent.goto(`${server.base}/c`);
+  await waitFor(async () => (await shown(app)).view === 'session', '전제: 따라 보기는 켜져 있다(띠가 없으면 따라간다)');
+});
+
+test('표 13: 띠에 치는 중에 페이지가 새 탭을 띄우면 뒤쪽에 열리고 포커스는 띠에 남는다', async () => {
+  await evilBand('popup');
+  await waitFor(async () => (await targets(app)).some((t) => t.url.endsWith('/b')), '전제: 페이지가 새 탭을 실제로 띄웠다');
+  await stillTyping();
+  expect(await ui<number>(`document.querySelectorAll('#tabs .tab').length`)).toBe(2);
+});
+
+test('표 13: 띠에 치는 중에 페이지가 window.focus()로 포커스를 가져가려 해도 띠에 남는다', async () => {
+  await evilBand('focus');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  await stillTyping();
+  expect(server.hits).not.toContain('GET /evil-focused');
+});
+
+test('표 13: 틀린 비밀번호로 답해 다시 물을 때 이전 문서(다른 사이트)로 포커스가 가지 않는다', async () => {
+  await evilBand('wait');
+  await login(AUTH_USER, 'wrong');
+  await waitFor(async () => authHits().includes('AUTH bad /auth'), '전제: 틀린 값이 서버에 갔다');
+  await authShown('다시 묻기');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect(server.hits).not.toContain('GET /evil-focused');
+  expect((await shown(app)).focusedUi).toBe(true);
+});
+
+test('표 13: 띠에 치는 중에 사람이 다른 탭에 갔다 돌아오면(키보드·명령) 아이디 칸에 다시 커서가 온다', async () => {
+  await evilBand('wait');
+  await ui(`document.querySelector('#new-tab').click()`); // 마우스 누름(pointerdown) 없이 명령으로
+  await authGone('새 탭에서는 숨음');
+  await ui(`document.querySelectorAll('#tabs .tab')[0].click()`);
+  await authShown('돌아오면 다시 보임');
+  await waitFor(() => ui<boolean>(`document.activeElement?.id === 'auth-user'`), '아이디 칸에 커서');
 });

@@ -134,11 +134,19 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
         return res.end(html('Unauthorized', 'need login'));
       // 검증 4회차 표 12: 띠가 떠 있는 동안 남은 이전 문서가 이동을 멈춰 띠를 없앤다(then=again이면 곧이어 다시 인증 이동). 받은 키는 window.keys에
       case '/auth-evil': {
-        const again = url.searchParams.get('then') === 'again';
+        // 검증 5회차 표 13: then=popup(띠가 뜬 뒤 새 탭을 띄움)·focus(계속 window.focus)·wait(아무것도 안 함). 포커스를 받으면 서버에 GET /evil-focused
+        const then = url.searchParams.get('then');
+        // 나쁜 페이지는 localhost로 열고 인증 이동은 127.0.0.1로 간다(다른 사이트)
+        const intranet = `http://127.0.0.1:${(req.headers.host ?? '').split(':')[1]}`;
+        const after = then === 'again' ? `window.stop(); setTimeout(() => { location = '${intranet}/auth?evil=2'; }, 100);`
+          : then === 'popup' ? "window.open('/b');"
+            : then === 'focus' ? 'setInterval(() => window.focus(), 100);'
+              : then === 'stop' ? 'window.stop();' : '';
         return res.end(html('Evil', `<script>
           window.keys = ''; addEventListener('keydown', (e) => { window.keys += e.key; }, true);
-          setTimeout(() => { location = '/auth?evil=1'; }, 200);
-          setTimeout(() => { window.stop(); ${again ? "setTimeout(() => { location = '/auth?evil=2'; }, 100);" : ''} }, ${Number(url.searchParams.get('ms') ?? '2500')});
+          addEventListener('focus', () => { new Image().src = '/evil-focused'; }); // 이동이 걸린 문서는 평가로 읽을 수 없어 서버에 알린다
+          setTimeout(() => { location = '${intranet}/auth?evil=1'; }, 200);
+          setTimeout(() => { ${after} }, ${Number(url.searchParams.get('ms') ?? '2500')});
         </script>`));
       }
       // 인증 없는 페이지 안에 같은 origin(127.0.0.1)과 다른 origin(localhost)의 인증 이미지. which=same|other

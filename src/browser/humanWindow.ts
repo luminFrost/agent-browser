@@ -190,7 +190,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   const sendToolbar = () => {
     if (win.isDestroyed()) return;
     const state = toolbarState();
-    moveAuthFocus(state.auth?.id);
+    moveAuthFocus(state.auth);
     win.webContents.send('human:state', state);
   };
   /**
@@ -200,6 +200,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
    * 키 이벤트 안에서 바로 옮기면 먹히지 않아 한 틱 미룬다(ADR-0009 3-1)
    */
   let focusedAuthId: number | undefined;
+  /** 보이는 띠가 묻는 곳(host). 답한 뒤 탭의 문서가 이 사이트일 때만 포커스를 돌려준다(표 13) */
+  let focusedAuthHost: string | undefined;
   /** 사람이 로그인·취소로 답한 마지막 띠(표 12: 그때만 포커스를 탭으로 돌려준다) */
   let answeredAuthId: number | undefined;
   let authFocusPending: Electron.WebContents | undefined;
@@ -213,10 +215,14 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       focusedContentsId = target.id;
     });
   };
-  const moveAuthFocus = (authId: number | undefined) => {
+  const hostOf = (url: string) => { try { return new URL(url).host; } catch { return undefined; } };
+  const moveAuthFocus = (auth: { id: number; host: string } | undefined) => {
+    const authId = auth?.id;
     if (authId === focusedAuthId) return;
     const prev = focusedAuthId;
+    const prevHost = focusedAuthHost;
     focusedAuthId = authId;
+    focusedAuthHost = auth?.host;
     if (viewing !== null) { authFocusPending = undefined; return; }
     if (authId !== undefined) return focusNow(win.webContents);
     // 탭으로 돌려주는 것은 사람이 답했거나 탭 전환으로 가려졌을 때만. 페이지가 이동을 멈추거나 다시 이동해 띠가 사라지면
@@ -226,7 +232,11 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       return;
     }
     const tab = tabs.shownView()?.webContents;
-    if (tab) focusNow(tab);
+    if (!tab) return;
+    // 답한 뒤에도 본문 이동이 끝나기 전이면 탭에는 이전 문서(다른 사이트일 수 있음)가 남아 있다. 틀린 값이면 곧 다시 묻는데,
+    // 그 사이 다시 치는 글자가 그리로 가지 않게 탭의 문서가 띠를 띄운 그 사이트일 때만 돌려준다(검증 5회차 표 13)
+    if (prev === answeredAuthId && hostOf(tab.getURL()) !== prevHost) return;
+    focusNow(tab);
   };
 
   /**
@@ -371,6 +381,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     onLayout: restack,
     escapeStopsLoading: true,
     onTabFocus: tabFocused, // 세션을 보는 동안 숨은 사람 탭(window.open 등)도 같다
+    // 인증 띠가 보이는 동안 페이지가 띄운 새 탭은 뒤쪽에 연다: 앞으로 오면 치던 비밀번호가 그리로 간다(검증 5회차 표 13)
+    activatePopup: () => !holdForAuth(),
     onTabCreated: (contents) => {
       contents.on('context-menu', (_e, p) => humanContextMenu(contents, p));
       // 찾기: 이 탭에서 찾는 중이면 결과를 막대에 보이고, 이동하면 닫는다(F1·F2)
@@ -722,6 +734,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   let lastApprovals: ApprovalView[] = [];
   /** 지금 보는 세션이 승인을 기다리면 따라 보기가 다른 세션으로 옮기지 않는다(사람이 답할 화면을 빼앗지 않게) */
   const holdForApproval = () => viewing !== null && lastApprovals.some((a) => a.sessionId === viewing);
+  /** 내 탭에 인증 띠가 보이는 동안은 따라 보기로 화면을 옮기지 않는다: 치던 비밀번호가 에이전트 탭으로 가지 않게(검증 5회차 표 13) */
+  const holdForAuth = () => viewing === null && focusedAuthId !== undefined;
   const showApprovals = (approvals: ApprovalView[]) => {
     lastApprovals = approvals;
     // 전체 화면인 내 탭은 승인 패널을 덮는다. 답하지 못한 채 시간이 지나지 않게 나간다(자체 검토 1회차)
@@ -781,7 +795,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       sessions.set(sessionId, strip);
       lastMove.set(sessionId, moveOf(strip));
       restack(); // 첫 탭은 등록 전에 생겨 비켜 두지 못했다
-      if (follow && !holdForApproval()) setViewing(sessionId);
+      if (follow && !holdForApproval() && !holdForAuth()) setViewing(sessionId);
     },
     removeSession: (sessionId) => {
       if (viewing === sessionId) setViewing(null);
@@ -795,7 +809,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
         const move = moveOf(strip);
         const moved = lastMove.get(sessionId) !== move;
         lastMove.set(sessionId, move);
-        if (follow && moved && viewing !== sessionId && !holdForApproval()) return setViewing(sessionId);
+        if (follow && moved && viewing !== sessionId && !holdForApproval() && !holdForAuth()) return setViewing(sessionId);
       }
       if (viewing === sessionId) sendToolbar();
     },
