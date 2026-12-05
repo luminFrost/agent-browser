@@ -99,6 +99,9 @@ export class AuthPrompts {
     return p && { id: p.id, ...p.view };
   }
 
+  /** 이 띠가 아직 기다리는가(표 12) */
+  has(id: number): boolean { return this.pending.some((p) => p.id === id); }
+
   login(id: number, username: string, password: string): void {
     const p = this.pending.find((x) => x.id === id);
     if (!p) return;

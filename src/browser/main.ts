@@ -717,6 +717,7 @@ app.whenReady().then(() => {
     authPrompt: (contentsId) => (contentsId === undefined ? undefined : authPrompts.current(contentsId)),
     authLogin: (id, username, password) => authPrompts.login(id, username, password),
     authCancel: (id) => authPrompts.cancel(id),
+    authPending: (id) => authPrompts.has(id),
   }, {
     initial: readSettings(app.getPath('userData')).followAgents,
     save: (on) => writeSettings(app.getPath('userData'), { ...readSettings(app.getPath('userData')), followAgents: on }),

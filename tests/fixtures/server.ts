@@ -132,6 +132,15 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
         res.statusCode = 401;
         res.setHeader('www-authenticate', 'Basic realm="test-realm"');
         return res.end(html('Unauthorized', 'need login'));
+      // 검증 4회차 표 12: 띠가 떠 있는 동안 남은 이전 문서가 이동을 멈춰 띠를 없앤다(then=again이면 곧이어 다시 인증 이동). 받은 키는 window.keys에
+      case '/auth-evil': {
+        const again = url.searchParams.get('then') === 'again';
+        return res.end(html('Evil', `<script>
+          window.keys = ''; addEventListener('keydown', (e) => { window.keys += e.key; }, true);
+          setTimeout(() => { location = '/auth?evil=1'; }, 200);
+          setTimeout(() => { window.stop(); ${again ? "setTimeout(() => { location = '/auth?evil=2'; }, 100);" : ''} }, ${Number(url.searchParams.get('ms') ?? '2500')});
+        </script>`));
+      }
       // 인증 없는 페이지 안에 같은 origin(127.0.0.1)과 다른 origin(localhost)의 인증 이미지. which=same|other
       case '/auth-sub': {
         const port = (req.headers.host ?? '').split(':')[1];

@@ -142,6 +142,8 @@ export interface HumanWindowEvents {
   authPrompt?(contentsId: number | undefined): { id: number; host: string; shownHost: string; text: string; proxy: boolean; insecure: boolean; warning?: string } | undefined;
   authLogin?(id: number, username: string, password: string): void;
   authCancel?(id: number): void;
+  /** 이 인증 띠가 아직 기다리는가(다른 탭에 가려졌을 뿐인가, 표 12) */
+  authPending?(id: number): boolean;
 }
 
 /** 따라 보기 설정을 읽고 남기는 곳(프로필의 settings.json) */
@@ -198,6 +200,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
    * 키 이벤트 안에서 바로 옮기면 먹히지 않아 한 틱 미룬다(ADR-0009 3-1)
    */
   let focusedAuthId: number | undefined;
+  /** 사람이 로그인·취소로 답한 마지막 띠(표 12: 그때만 포커스를 탭으로 돌려준다) */
+  let answeredAuthId: number | undefined;
   let authFocusPending: Electron.WebContents | undefined;
   const focusNow = (target: Electron.WebContents) => {
     humanFocus = target;
@@ -211,11 +215,17 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   };
   const moveAuthFocus = (authId: number | undefined) => {
     if (authId === focusedAuthId) return;
-    const had = focusedAuthId !== undefined;
+    const prev = focusedAuthId;
     focusedAuthId = authId;
     if (viewing !== null) { authFocusPending = undefined; return; }
     if (authId !== undefined) return focusNow(win.webContents);
-    const tab = had ? tabs.shownView()?.webContents : undefined;
+    // 탭으로 돌려주는 것은 사람이 답했거나 탭 전환으로 가려졌을 때만. 페이지가 이동을 멈추거나 다시 이동해 띠가 사라지면
+    // 탭에는 그 이전 문서가 남아 있어, 치던 비밀번호가 그리로 간다(검증 4회차 표 12). 그때는 사람 창 화면에 둔다
+    if (prev === undefined || (prev !== answeredAuthId && !(events.authPending?.(prev) ?? false))) {
+      if (authFocusPending !== undefined && authFocusPending !== win.webContents) authFocusPending = undefined;
+      return;
+    }
+    const tab = tabs.shownView()?.webContents;
     if (tab) focusNow(tab);
   };
 
@@ -614,8 +624,14 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       case 'findClose': return closeFind();
       case 'zoomReset': return changeZoom(0);
       case 'permissionAnswer': return typeof c.id === 'number' ? events.permissionAnswer?.(c.id, c.allow === true) : undefined;
-      case 'authLogin': return typeof c.id === 'number' && typeof c.username === 'string' && typeof c.password === 'string' ? events.authLogin?.(c.id, c.username, c.password) : undefined;
-      case 'authCancel': return typeof c.id === 'number' ? events.authCancel?.(c.id) : undefined;
+      case 'authLogin':
+        if (typeof c.id !== 'number' || typeof c.username !== 'string' || typeof c.password !== 'string') return undefined;
+        answeredAuthId = c.id;
+        return events.authLogin?.(c.id, c.username, c.password);
+      case 'authCancel':
+        if (typeof c.id !== 'number') return undefined;
+        answeredAuthId = c.id;
+        return events.authCancel?.(c.id);
     }
     if (viewing !== null) {
       // 세션을 보는 중에는 읽기 전용이다(E3). 탭 막대에서 보는 탭을 고르는 것만 된다. 주인의 활성 탭은 바꾸지 않는다.

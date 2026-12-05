@@ -523,3 +523,41 @@ test('검증 3회차 M2: 기다리던 요청이 끊겨도 띠가 쌓이지 않�
   await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
   expect((await authBand()).visible).toBe(false);
 });
+
+// 검증 4회차 표 12(사람 결정 "막는다"): 사람이 답하지 않았는데 페이지 때문에 띠가 사라지거나 바뀌면, 치던 글자가 그 페이지나 새 띠로 가지 않는다
+async function evilBand(then: 'stop' | 'again') {
+  app = await launch({ hidden: false });
+  await go(`${server.base}/auth-evil?then=${then}`);
+  await authShown('나쁜 페이지가 연 인증 이동의 띠');
+  const tabContents = await waitFor(async () => (await targets(app)).find((t) => t.url.startsWith(`${server.base}/auth-evil`)), '전제: 탭에 이전 문서(나쁜 페이지)가 남아 있다');
+  await waitFor(() => ui<boolean>(`document.activeElement?.id === 'auth-user'`), '전제: 아이디 칸에 커서');
+  await ui(`(() => { document.querySelector('#auth-user').value = 'hr-user'; document.querySelector('#auth-password').focus(); document.querySelector('#auth-password').value = 'pw-7f'; })()`); // 비밀번호를 치는 중
+  await waitFor(() => ui<boolean>(`document.activeElement?.id === 'auth-password'`), '전제: 비밀번호 칸에 커서');
+  return tabContents;
+}
+
+test('표 12: 비밀번호를 치는 중에 페이지가 띠를 없애도 포커스는 그 페이지로 가지 않는다', async () => {
+  const evil = await evilBand('stop');
+  await authGone('페이지가 이동을 멈춰 띠가 사라짐');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  const s = await shown(app);
+  expect(s.focusedUi).toBe(true); // 사람 창 화면에 남는다(페이지로 가지 않는다)
+  expect(await page<string>(evil.targetId, 'document.hasFocus() ? "focused" : "no"')).toBe('no');
+});
+
+test('표 12: 비밀번호를 치는 중에 페이지가 띠를 바꿔 다시 띄우면 새 띠의 칸에 커서를 자동으로 두지 않는다. 사람이 누르면 풀린다', async () => {
+  await evilBand('again');
+  await authGone('띠가 사라짐');
+  await authShown('곧이어 새 띠');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect(await ui<string>(`document.activeElement?.id ?? ''`)).not.toMatch(/^auth-(user|password)$/);
+  expect(await ui<string>(`document.querySelector('#auth-password').value`)).toBe(''); // 앞 띠에 친 값도 남지 않는다
+  expect((await shown(app)).focusedUi).toBe(true);
+  // 사람이 마우스로 누르고 답하면 다음 띠부터는 다시 자동으로 커서를 둔다
+  await ui(`document.querySelector('#auth').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+  await cancel();
+  await authGone('취소');
+  await go(`${server.base}/auth?next=1`);
+  await authShown('다음 띠');
+  await waitFor(() => ui<boolean>(`document.activeElement?.id === 'auth-user'`), '다시 아이디 칸에 커서');
+});

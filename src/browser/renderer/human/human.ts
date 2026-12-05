@@ -120,8 +120,18 @@ interface Window {
   const authUser = document.querySelector('#auth-user') as HTMLInputElement;
   const authPassword = document.querySelector('#auth-password') as HTMLInputElement;
   let authId: number | null = null;
+  /**
+   * 사람이 띠에 치던 중에 답하지 않았는데 띠가 사라지거나 바뀌었다(페이지가 이동을 멈추거나 다시 이동, 검증 4회차 표 12).
+   * 그동안 다음 띠는 칸에 커서를 두지 않는다: 치던 비밀번호의 나머지가 새 띠(다른 사이트일 수 있음)로 가지 않게.
+   * 사람이 사람 창을 마우스로 누르거나 답하면 풀린다(키 입력으로는 풀지 않는다: 치던 글자가 그것이다)
+   */
+  let authInterrupted = false;
+  let authAnswered = false;
+  document.addEventListener('pointerdown', () => { authInterrupted = false; }, true);
   const showAuth = (a: HumanState['auth']) => {
     const fresh = (a?.id ?? null) !== authId;
+    if (fresh && authId !== null && !authAnswered && authEl.contains(document.activeElement)) authInterrupted = true;
+    if (fresh) authAnswered = false;
     authId = a?.id ?? null;
     authEl.hidden = !a;
     authEl.dataset.host = a?.host ?? '';
@@ -138,13 +148,21 @@ interface Window {
     if (fresh) {
       authUser.value = '';
       authPassword.value = '';
-      if (a) authUser.focus();
+      if (a && !authInterrupted) authUser.focus();
+      else if (authEl.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
     }
   };
-  const cancelAuth = () => { if (authId !== null) api.command({ cmd: 'authCancel', id: authId }); };
+  const cancelAuth = () => {
+    if (authId === null) return;
+    authAnswered = true;
+    authInterrupted = false;
+    api.command({ cmd: 'authCancel', id: authId });
+  };
   authEl.addEventListener('submit', (e) => {
     e.preventDefault();
     if (authId === null) return;
+    authAnswered = true;
+    authInterrupted = false;
     api.command({ cmd: 'authLogin', id: authId, username: authUser.value, password: authPassword.value });
     authPassword.value = '';
   });
