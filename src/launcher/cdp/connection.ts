@@ -63,7 +63,8 @@ export class Connection {
     const out = this.pinnedSession && m.sessionId === this.pinnedSession ? { ...m, sessionId: undefined } : m;
     // 인증 헤더 값은 가린다(작업 20261204-http-auth 표 10): 에이전트에게 가는 모든 메시지가 여기를 지난다
     const text = JSON.stringify(out);
-    this.ws.send(/authorization/i.test(text) ? JSON.stringify(redactCredentials(out)) : text);
+    const safe = redactCredentials(out, text);
+    this.ws.send(safe === out ? text : JSON.stringify(safe));
   }
 
   /** 라우터가 이 연결 몫이라고 정한 이벤트 */

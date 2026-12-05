@@ -35,8 +35,14 @@ describe('redactCredentials', () => {
     const m = { id: 3, result: { data: 'iVBOR...big screenshot' } };
     expect(redactCredentials(m)).toBe(m);
   });
+  it('네트워크 이벤트(Network·Fetch)가 아닌 메시지는 바꾸지 않는다: 스크립트 결과·페이지 글자(검증 2회차)', () => {
+    const evalResult = { id: 7, result: { result: { type: 'object', value: { authorization: 'Bearer app-data' } } } };
+    expect(redactCredentials(evalResult)).toBe(evalResult);
+    const dom = { method: 'DOM.setChildNodes', params: { nodes: [{ nodeValue: 'Authorization: Bearer docs-example' }] } };
+    expect(redactCredentials(dom)).toBe(dom);
+  });
   it('값이 글자가 아니면 건드리지 않는다', () => {
-    const m = { params: { headers: { authorization: 5 } } };
+    const m = { method: 'Network.requestWillBeSent', params: { headers: { authorization: 5 } } };
     expect(redactCredentials(m).params.headers.authorization).toBe(5);
   });
 });

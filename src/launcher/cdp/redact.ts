@@ -9,6 +9,11 @@ const SECRET_HEADER = /^(proxy-)?authorization$/i;
 const SECRET_LINE = /^((?:proxy-)?authorization:[ \t]*)[^\r\n]*/gim;
 /** 빠르게 거르기: 이 글자가 없으면 메시지를 그대로 둔다(스크린샷 같은 큰 메시지를 뒤지지 않게) */
 const MAYBE = /authorization/i;
+/**
+ * 가리는 메시지: 네트워크 이벤트(Network·Fetch)만. 스크립트 결과·페이지 글자처럼 사이트·앱의 데이터는 바꾸지 않는다(검증 2회차).
+ * Chromium이 붙인 인증 값이 실리는 곳은 이 이벤트들이다
+ */
+const NETWORK_EVENT = /^(Network|Fetch)\./;
 
 const walk = (v: unknown): unknown => {
   if (typeof v === 'string') return MAYBE.test(v) ? v.replace(SECRET_LINE, `$1${REDACTED}`) : v;
@@ -28,8 +33,10 @@ const walk = (v: unknown): unknown => {
   return v;
 };
 
-/** 인증 헤더가 있을 수 있으면 값을 가린 사본을, 없으면 같은 객체를 돌려준다 */
-export function redactCredentials<T>(m: T): T {
-  if (!MAYBE.test(JSON.stringify(m))) return m;
+/** 네트워크 이벤트에 인증 헤더가 있을 수 있으면 값을 가린 사본을, 아니면 같은 객체를 돌려준다. serialized: 이미 만든 JSON(다시 만들지 않게) */
+export function redactCredentials<T>(m: T, serialized?: string): T {
+  const method = (m as { method?: unknown } | null)?.method;
+  if (typeof method !== 'string' || !NETWORK_EVENT.test(method)) return m;
+  if (!MAYBE.test(serialized ?? JSON.stringify(m))) return m;
   return walk(m) as T;
 }

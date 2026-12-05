@@ -137,7 +137,8 @@ test('A4·표 7: 로그인은 앱을 켠 동안 기억하고, 다시 켜면 다�
   const walk = (dir: string) => { for (const f of readdirSync(dir)) { const p = join(dir, f); if (statSync(p).isDirectory()) walk(p); else files.push(p); } };
   walk(profile);
   expect(files.length).toBeGreaterThan(0); // 전제: 프로필에 파일이 있다
-  const leaked = files.filter((f) => readFileSync(f).includes(AUTH_PASSWORD));
+  const forms = [AUTH_PASSWORD, Buffer.from(`${AUTH_USER}:${AUTH_PASSWORD}`).toString('base64')];
+  const leaked = files.filter((f) => { const data = readFileSync(f); return forms.some((x) => data.includes(x)); });
   expect(leaked).toEqual([]);
 
   app = await launch({ userDataDir: profile });
@@ -245,6 +246,7 @@ test('A8·표 8: 인증을 요구하는 프록시는 "프록시"와 프록시 �
     const b = await authShown('프록시 띠');
     expect(b.text).toContain('프록시');
     expect(b.host).toBe(new URL(proxy.url).host);
+    for (const width of [1000, 560]) expect((await bandLook(width)).prefix, `프록시 글자 ${width}px`).toBe(true); // 표 5·8: 프록시 띠는 "프록시"가 보이고, 좁아도 남는다
     await login(AUTH_USER, AUTH_PASSWORD);
     await waitFor(async () => (await titleOf(`${server.base}/a`)) === 'Page A', '프록시를 거쳐 열림');
     expect(proxy.hits.some((h) => h.startsWith('ok '))).toBe(true);
@@ -451,5 +453,50 @@ test('A1: 느린 이동이 끝나기 전에 인증 페이지로 가도 띠가 �
   await waitFor(async () => server.hits.some((h) => h.startsWith('GET /slow')), '전제: 느린 이동이 시작됨');
   await go(`${server.base}/auth`);
   await authShown('띠');
+  await cancel();
+});
+
+// 검증 2회차 FAIL 고침
+/** 띠 폭을 좁혀(좁은 창과 같다) 경고·접두어·주소가 보이는지 잰다 */
+const bandLook = (width: number) => ui<{ warn: boolean; prefix: boolean; hostWidth: number; hostInside: boolean }>(`(() => {
+  const band = document.querySelector('#auth');
+  band.style.right = 'auto';
+  band.style.width = '${width}px';
+  const b = band.getBoundingClientRect();
+  const inside = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.left >= b.left - 0.5 && r.right <= b.right + 0.5 && el.scrollWidth <= el.clientWidth + 1; };
+  const warn = band.querySelector('.warn');
+  const prefix = band.querySelector('.prefix');
+  const host = band.querySelector('.host');
+  const hr = host.getBoundingClientRect();
+  const out = { warn: !warn.hidden && inside(warn), prefix: !prefix.hidden && inside(prefix), hostWidth: hr.width, hostInside: hr.left >= b.left - 0.5 && hr.right <= b.right + 0.5 };
+  band.style.width = ''; band.style.right = '';
+  return out;
+})()`);
+
+test('표 5: 좁은 창에서도 경고는 잘리지 않고 주소 칸이 남는다(문구가 먼저 줄어든다)', async () => {
+  app = await launch();
+  const port = new URL(server.base).port;
+  await go(`http://hr.company.com.${'a'.repeat(60)}.evil.localhost:${port}/auth`);
+  await authShown('띠');
+  for (const width of [1000, 700, 560]) {
+    const look = await bandLook(width);
+    expect(look.warn, `경고 ${width}px`).toBe(true);
+    expect(look.hostInside, `주소 칸 ${width}px`).toBe(true);
+    expect(look.hostWidth, `주소 칸 너비 ${width}px`).toBeGreaterThanOrEqual(90);
+  }
+  await cancel();
+});
+
+test('표 4·9: 인증 띠가 이미 기다리는 내 탭은 전체 화면에 들어가지 않는다', async () => {
+  app = await launch({ hidden: false });
+  await go(`${server.base}/a`);
+  const h = await waitFor(async () => (await targets(app)).find((t) => t.url === `${server.base}/a`), '탭');
+  await waitFor(() => page<boolean>(h.targetId, `document.readyState === 'complete'`), '다 열림');
+  await page(h.targetId, `void (new Image().src = '/auth/img')`);
+  await authShown('띠');
+  await page(h.targetId, `document.documentElement.requestFullscreen().catch(() => undefined)`);
+  await new Promise((r) => setTimeout(r, FULLSCREEN_SETTLE_MS));
+  await waitFor(async () => { const s = await shown(app); return s.htmlFullscreen === undefined && (s.viewBounds?.y ?? 0) > 0 ? s : undefined; }, '전체 화면이 아님');
+  expect((await authBand()).visible).toBe(true);
   await cancel();
 });

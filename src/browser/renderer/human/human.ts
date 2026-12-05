@@ -128,11 +128,12 @@ interface Window {
     authEl.classList.toggle('insecure', a?.insecure === true);
     // 주소·문구·경고를 나눠 그린다: 긴 주소가 경고를 밀어내지 않게(표 5)
     // 주소 칸은 오른쪽→왼쪽이라 창이 좁으면 앞이 잘린다(진짜 도메인인 끝이 남음). 앞뒤 LRM으로 글자 순서는 그대로 둔다
-    (authEl.querySelector('.host') as HTMLSpanElement).textContent = a ? `\u200e${a.proxy ? '프록시 ' : ''}${a.shownHost}\u200e` : '';
+    (authEl.querySelector('.host') as HTMLSpanElement).textContent = a ? `\u200e${a.shownHost}\u200e` : '';
+    (authEl.querySelector('.prefix') as HTMLSpanElement).hidden = a?.proxy !== true;
     (authEl.querySelector('.msg') as HTMLSpanElement).textContent = a ? '에서 아이디와 비밀번호를 요구합니다' : '';
     const warn = authEl.querySelector('.warn') as HTMLSpanElement;
     warn.hidden = !a?.warning;
-    warn.textContent = a?.warning ? `· ${a.warning}` : '';
+    warn.textContent = a?.warning ? `⚠ ${a.warning}` : '';
     authEl.title = a?.text ?? '';
     if (fresh) {
       authUser.value = '';
