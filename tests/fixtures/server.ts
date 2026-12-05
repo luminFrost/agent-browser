@@ -140,7 +140,7 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
         const intranet = `http://127.0.0.1:${(req.headers.host ?? '').split(':')[1]}`;
         const after = then === 'again' ? `window.stop(); setTimeout(() => { location = '${intranet}/auth?evil=2'; }, 100);`
           : then === 'popup' ? "window.open('/b');"
-            : then === 'focus' ? 'setInterval(() => window.focus(), 100);'
+            : then === 'focus' ? "new Image().src = '/evil-focus-call'; setInterval(() => window.focus(), 100);"
               : then === 'alert' ? "new Image().src = '/evil-alert-open'; setTimeout(() => { alert('evil'); new Image().src = '/evil-alert-closed'; }, 50);"
               : then === 'stop' ? 'window.stop();' : '';
         return res.end(html('Evil', `<script>

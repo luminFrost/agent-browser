@@ -594,6 +594,7 @@ test('표 13: 띠에 치는 중에 페이지가 새 탭을 띄우면 뒤쪽에 �
 test('표 13: 띠에 치는 중에 페이지가 window.focus()로 포커스를 가져가려 해도 띠에 남는다', async () => {
   await evilBand('focus');
   const since = server.hits.length; // 띠가 뜬 뒤만 센다(나쁜 페이지를 처음 열 때 받는 포커스는 빼고, 마지막 검증)
+  await waitFor(async () => server.hits.slice(since).includes('GET /evil-focus-call'), '전제: 띠가 뜬 뒤 페이지가 window.focus()를 부르기 시작했다');
   await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
   await stillTyping();
   expect(server.hits.slice(since)).not.toContain('GET /evil-focused');
