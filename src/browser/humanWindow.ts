@@ -138,6 +138,12 @@ export interface HumanWindowEvents {
   permissionPrompt?(contentsId: number | undefined): { id: number; host: string; text: string } | undefined;
   /** 사람이 사이트 권한 띠에 답했다 */
   permissionAnswer?(id: number, allow: boolean): void;
+  /** 이 내 탭이 묻는 아이디·비밀번호(작업 20261204-http-auth) */
+  authPrompt?(contentsId: number | undefined): { id: number; host: string; shownHost: string; text: string; proxy: boolean; insecure: boolean; warning?: string } | undefined;
+  authLogin?(id: number, username: string, password: string): void;
+  authCancel?(id: number): void;
+  /** 이 인증 띠가 아직 기다리는가(다른 탭에 가려졌을 뿐인가, 표 12) */
+  authPending?(id: number): boolean;
 }
 
 /** 따라 보기 설정을 읽고 남기는 곳(프로필의 settings.json) */
@@ -175,9 +181,72 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     if (strip) return { ...strip.viewState(), viewing, ...(viewingLabel !== undefined ? { viewingLabel } : {}), zoom: 100 };
     const active = activeHuman();
     const permission = events.permissionPrompt?.(active?.id);
-    return { ...tabs.state(), viewing: null, zoom: active ? zoomPercent(factorOf(active)) : 100, ...(permission ? { permission } : {}) };
+    const auth = events.authPrompt?.(active?.id);
+    // 같은 자리의 띠라 하나만: 먼저 온 것(번호가 작은 것)부터(작업 20261204-http-auth A6)
+    const band = permission && auth ? (permission.id < auth.id ? { permission } : { auth }) : { ...(permission ? { permission } : {}), ...(auth ? { auth } : {}) };
+    return { ...tabs.state(), viewing: null, zoom: active ? zoomPercent(factorOf(active)) : 100, ...band };
   };
-  const sendToolbar = () => { if (!win.isDestroyed()) win.webContents.send('human:state', toolbarState()); };
+  /**
+   * 사람이 낸 명령(사람 창 UI·단축키)을 처리하는 중인가. 활성 탭이 이 안에서 바뀌었을 때만 사람이 탭을 바꾼 것으로 본다.
+   * 페이지가 탭을 닫아 옆 탭이 앞으로 온 것은 사람이 바꾼 것이 아니다(검증 6회차 표 13)
+   */
+  let humanCommandDepth = 0;
+  const byHuman = <T>(run: () => T): T => { humanCommandDepth++; try { return run(); } finally { humanCommandDepth--; } };
+  let lastActiveId: number | null = null;
+  let tabSwitchByHuman = false;
+  /** 툴바 상태를 보낸다. 인증 띠가 보이고 사라지는 것에 맞춰 키보드 포커스도 옮긴다(탭 전환·세션 보기 포함, 자체 검토 2회차) */
+  const sendToolbar = () => {
+    if (win.isDestroyed()) return;
+    const state = toolbarState();
+    if (state.activeId !== lastActiveId) { lastActiveId = state.activeId; tabSwitchByHuman = humanCommandDepth > 0; }
+    moveAuthFocus(state.auth);
+    win.webContents.send('human:state', { ...state, tabSwitchByHuman });
+  };
+  /**
+   * 인증 띠의 키보드(작업 20261204-http-auth A1): 띠가 새로 보이면 사람 창 UI로 포커스를 옮겨 아이디·비밀번호가 페이지로 가지 않게 하고,
+   * 답해서 띠가 사라지면 보이는 내 탭으로 돌려준다. 세션을 보는 중에는 옮기지 않는다(에이전트 페이지로 가지 않게).
+   * webContents.focus()는 창까지 앞으로 끌어오므로, 창이 앞에 없으면 미뤘다가 사람이 돌아오면 한다(restoreFocus와 같다, 자체 검토 2회차).
+   * 키 이벤트 안에서 바로 옮기면 먹히지 않아 한 틱 미룬다(ADR-0009 3-1)
+   */
+  let focusedAuthId: number | undefined;
+  /** 보이는 띠가 묻는 곳(host). 답한 뒤 탭의 문서가 이 사이트일 때만 포커스를 돌려준다(표 13) */
+  let focusedAuthHost: string | undefined;
+  /** 사람이 로그인·취소로 답한 마지막 띠(표 12: 그때만 포커스를 탭으로 돌려준다) */
+  let answeredAuthId: number | undefined;
+  let authFocusPending: Electron.WebContents | undefined;
+  const focusNow = (target: Electron.WebContents) => {
+    humanFocus = target;
+    if (!win.isFocused()) { authFocusPending = target; return; }
+    authFocusPending = undefined;
+    setImmediate(() => {
+      if (win.isDestroyed() || target.isDestroyed()) return;
+      target.focus();
+      focusedContentsId = target.id;
+    });
+  };
+  const hostOf = (url: string) => { try { return new URL(url).host; } catch { return undefined; } };
+  const moveAuthFocus = (auth: { id: number; host: string } | undefined) => {
+    const authId = auth?.id;
+    if (authId === focusedAuthId) return;
+    const prev = focusedAuthId;
+    const prevHost = focusedAuthHost;
+    focusedAuthId = authId;
+    focusedAuthHost = auth?.host;
+    if (viewing !== null) { authFocusPending = undefined; return; }
+    if (authId !== undefined) return focusNow(win.webContents);
+    // 탭으로 돌려주는 것은 사람이 답했거나 탭 전환으로 가려졌을 때만. 페이지가 이동을 멈추거나 다시 이동해 띠가 사라지면
+    // 탭에는 그 이전 문서가 남아 있어, 치던 비밀번호가 그리로 간다(검증 4회차 표 12). 그때는 사람 창 화면에 둔다
+    if (prev === undefined || (prev !== answeredAuthId && !(events.authPending?.(prev) ?? false))) {
+      if (authFocusPending !== undefined && authFocusPending !== win.webContents) authFocusPending = undefined;
+      return;
+    }
+    const tab = tabs.shownView()?.webContents;
+    if (!tab) return;
+    // 답한 뒤에도 본문 이동이 끝나기 전이면 탭에는 이전 문서(다른 사이트일 수 있음)가 남아 있다. 틀린 값이면 곧 다시 묻는데,
+    // 그 사이 다시 치는 글자가 그리로 가지 않게 탭의 문서가 띠를 띄운 그 사이트일 때만 돌려준다(검증 5회차 표 13)
+    if (prev === answeredAuthId && hostOf(tab.getURL()) !== prevHost) return;
+    focusNow(tab);
+  };
 
   /**
    * 보이지 않는 세션의 활성 탭은 숨기면 그리지 않아 에이전트의 클릭·스크린샷이 멈춘다(E4). 다른 탭 view에 완전히 덮여도
@@ -263,7 +332,11 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   };
   /** 보이는 탭이 바뀌었는데 포커스가 이제 화면에 없는 탭에 남아 있으면 돌려준다(에이전트의 activateTarget 등) */
   const checkFocusAfterLayout = () => { if (needsRestore()) restoreFocus(); };
-  win.on('focus', () => { if (restorePending) restoreFocus(); });
+  win.on('focus', () => {
+    if (restorePending) restoreFocus();
+    const pending = authFocusPending;
+    if (pending && viewing === null) focusNow(pending);
+  });
   win.webContents.on('focus', () => {
     focusedContentsId = win.webContents.id;
     humanFocus = win.webContents;
@@ -294,7 +367,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   const enterPageFullscreen = (contents: Electron.WebContents) => {
     if (viewing !== null || tabs.shownContentsId() !== contents.id) return exitPage(contents);
     // 띠나 승인 요청이 이미 기다리면 들어가지 않는다: 전체 화면 탭이 그것을 덮어 답할 수 없게 된다(자체 검토 2회차)
-    if (events.permissionPrompt?.(contents.id) || lastApprovals.length > 0) return exitPage(contents);
+    if (events.permissionPrompt?.(contents.id) || events.authPrompt?.(contents.id) || lastApprovals.length > 0) return exitPage(contents);
     pageFullscreen = contents;
     tabs.setFullWindow(contents.id);
   };
@@ -317,6 +390,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     onLayout: restack,
     escapeStopsLoading: true,
     onTabFocus: tabFocused, // 세션을 보는 동안 숨은 사람 탭(window.open 등)도 같다
+    // 인증 띠가 보이는 동안 페이지가 띄운 새 탭은 뒤쪽에 연다: 앞으로 오면 치던 비밀번호가 그리로 간다(검증 5회차 표 13)
+    activatePopup: () => !holdForAuth(),
     onTabCreated: (contents) => {
       contents.on('context-menu', (_e, p) => humanContextMenu(contents, p));
       // 찾기: 이 탭에서 찾는 중이면 결과를 막대에 보이고, 이동하면 닫는다(F1·F2)
@@ -543,7 +618,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     sendSessions();
   };
 
-  const onCommand = (event: Electron.IpcMainEvent, c: HumanCommand) => {
+  const onCommand = (event: Electron.IpcMainEvent, c: HumanCommand) => byHuman(() => handleCommand(event, c));
+  const handleCommand = (event: Electron.IpcMainEvent, c: HumanCommand) => {
     // 사람 창 UI가 보낸 것만 받는다: 그 webContents이고, 보낸 프레임이 UI 파일이어야 한다
     if (event.sender !== win.webContents || !isHumanUiUrl(event.senderFrame?.url, uiUrl)) return;
     switch (c.cmd) {
@@ -570,6 +646,14 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       case 'findClose': return closeFind();
       case 'zoomReset': return changeZoom(0);
       case 'permissionAnswer': return typeof c.id === 'number' ? events.permissionAnswer?.(c.id, c.allow === true) : undefined;
+      case 'authLogin':
+        if (typeof c.id !== 'number' || typeof c.username !== 'string' || typeof c.password !== 'string') return undefined;
+        answeredAuthId = c.id;
+        return events.authLogin?.(c.id, c.username, c.password);
+      case 'authCancel':
+        if (typeof c.id !== 'number') return undefined;
+        answeredAuthId = c.id;
+        return events.authCancel?.(c.id);
     }
     if (viewing !== null) {
       // 세션을 보는 중에는 읽기 전용이다(E3). 탭 막대에서 보는 탭을 고르는 것만 된다. 주인의 활성 탭은 바꾸지 않는다.
@@ -617,7 +701,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     win.webContents.send('human:bookmarkPrompt', p);
   };
   const toast = (text: string) => { if (!win.isDestroyed()) win.webContents.send('human:toast', text); };
-  const runTab = (a: TabAction) => {
+  const runTab = (a: TabAction) => byHuman(() => runTabAction(a));
+  const runTabAction = (a: TabAction) => {
     // 새 탭·닫은 탭 다시 열기는 세션을 보는 중이어도 내 탭으로 돌아와서 한다(Chrome에서 새 탭은 언제나 된다)
     if (a === 'newTab' || a === 'reopenTab') {
       if (viewing !== null) { setFollow(false); setViewing(null); }
@@ -660,6 +745,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   let lastApprovals: ApprovalView[] = [];
   /** 지금 보는 세션이 승인을 기다리면 따라 보기가 다른 세션으로 옮기지 않는다(사람이 답할 화면을 빼앗지 않게) */
   const holdForApproval = () => viewing !== null && lastApprovals.some((a) => a.sessionId === viewing);
+  /** 내 탭에 인증 띠가 보이는 동안은 따라 보기로 화면을 옮기지 않는다: 치던 비밀번호가 에이전트 탭으로 가지 않게(검증 5회차 표 13) */
+  const holdForAuth = () => viewing === null && focusedAuthId !== undefined;
   const showApprovals = (approvals: ApprovalView[]) => {
     lastApprovals = approvals;
     // 전체 화면인 내 탭은 승인 패널을 덮는다. 답하지 못한 채 시간이 지나지 않게 나간다(자체 검토 1회차)
@@ -719,7 +806,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
       sessions.set(sessionId, strip);
       lastMove.set(sessionId, moveOf(strip));
       restack(); // 첫 탭은 등록 전에 생겨 비켜 두지 못했다
-      if (follow && !holdForApproval()) setViewing(sessionId);
+      if (follow && !holdForApproval() && !holdForAuth()) setViewing(sessionId);
     },
     removeSession: (sessionId) => {
       if (viewing === sessionId) setViewing(null);
@@ -733,7 +820,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
         const move = moveOf(strip);
         const moved = lastMove.get(sessionId) !== move;
         lastMove.set(sessionId, move);
-        if (follow && moved && viewing !== sessionId && !holdForApproval()) return setViewing(sessionId);
+        if (follow && moved && viewing !== sessionId && !holdForApproval() && !holdForAuth()) return setViewing(sessionId);
       }
       if (viewing === sessionId) sendToolbar();
     },
@@ -751,7 +838,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     restack,
     permissionChanged: () => {
       // 전체 화면인 탭이 권한을 물으면 띠가 덮여 답할 수 없다. 나가서 띠를 보인다(자체 검토 1회차)
-      if (pageFullscreen && events.permissionPrompt?.(pageFullscreen.id)) exitPage(pageFullscreen);
+      if (pageFullscreen && (events.permissionPrompt?.(pageFullscreen.id) || events.authPrompt?.(pageFullscreen.id))) exitPage(pageFullscreen);
       sendToolbar();
     },
     tabFocused,
@@ -770,7 +857,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     },
     // 지금 보는 세션이 승인을 기다리면 다른 세션의 새 요청으로 화면을 옮기지 않는다(답할 화면을 빼앗지 않게, 카드 20261123-qa-followups Q2).
     // 새 요청은 승인 줄·알림·Dock으로 알린다
-    attention: (sessionId) => { if (follow && sessions.has(sessionId) && (viewing === sessionId || !holdForApproval())) setViewing(sessionId); },
+    // 인증 띠가 보이는 동안은 승인 요청으로도 화면을 옮기지 않는다(검증 6회차 표 13). 승인은 패널에 그대로 보인다
+    attention: (sessionId) => { if (follow && sessions.has(sessionId) && !holdForAuth() && (viewing === sessionId || !holdForApproval())) setViewing(sessionId); },
     showSession: (sessionId) => { if (sessions.has(sessionId)) setViewing(sessionId); },
   };
 }

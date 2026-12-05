@@ -65,7 +65,10 @@ export type HumanCommand =
   /** 돋보기·재설정: 지금 사이트를 100%로(카드 20261128-find-zoom Z1) */
   | { cmd: 'zoomReset' }
   /** 사이트 권한 띠에 답했다(작업 20261203-site-permissions P2) */
-  | { cmd: 'permissionAnswer'; id: number; allow: boolean };
+  | { cmd: 'permissionAnswer'; id: number; allow: boolean }
+  /** 사내 인증 띠: 로그인(아이디·비밀번호)·취소(작업 20261204-http-auth A1) */
+  | { cmd: 'authLogin'; id: number; username: string; password: string }
+  | { cmd: 'authCancel'; id: number };
 
 /** 찾기 막대에 보일 것. open false면 닫는다, focus면 칸에 커서(이미 열려 있으면 글자 모두 선택) */
 export type FindView = { open: false } | { open: true; focus?: boolean; active?: number; matches?: number };
@@ -79,6 +82,10 @@ export interface HumanToolbarState extends TabStripState {
   zoom: number;
   /** 지금 내 탭이 묻는 사이트 권한(띠). 없거나 세션을 보는 중이면 없다(작업 20261203-site-permissions P2) */
   permission?: { id: number; host: string; text: string };
+  /** 지금 내 탭이 묻는 아이디·비밀번호(띠). 권한 띠와 함께 기다리면 먼저 온 하나만 보인다(작업 20261204-http-auth) */
+  auth?: { id: number; host: string; shownHost: string; text: string; proxy: boolean; insecure: boolean; warning?: string };
+  /** 마지막 활성 탭 전환을 사람이 했는가(탭 누름·단축키). 페이지가 탭을 닫아 바뀐 것은 아니다(작업 20261204-http-auth 표 13) */
+  tabSwitchByHuman?: boolean;
 }
 
 /** 지켜보기 패널에 보이는 세션 하나(R11) */

@@ -1,7 +1,7 @@
 // 사람 창 UI (주소창·탭 막대). 모듈이 아닌 스크립트로 읽힌다.
 interface HumanTabView { id: number; title: string; url: string; loading: boolean; favicon?: string }
 /** viewing이 있으면 그 세션의 탭을 보는 중이다(읽기 전용, spec-embedded-sessions) */
-interface HumanState { tabs: HumanTabView[]; activeId: number | null; canGoBack: boolean; canGoForward: boolean; viewing: string | null; viewingLabel?: string; zoom: number; permission?: { id: number; host: string; text: string } }
+interface HumanState { tabs: HumanTabView[]; activeId: number | null; canGoBack: boolean; canGoForward: boolean; viewing: string | null; viewingLabel?: string; zoom: number; permission?: { id: number; host: string; text: string }; auth?: { id: number; host: string; shownHost: string; text: string; proxy: boolean; insecure: boolean; warning?: string }; tabSwitchByHuman?: boolean }
 interface HumanApprovalView { id: string; sessionId: string; host: string; kind: 'form' | 'download'; detail?: string; expiresAt: number }
 /** 북마크(카드 20261125-bookmarks): 링크는 url, 폴더는 children */
 interface HumanBookmark { id: string; title: string; url?: string; icon?: string; children?: HumanBookmark[] }
@@ -115,8 +115,69 @@ interface Window {
     });
   }
 
+  // 사내 인증 띠(작업 20261204-http-auth A1): 새 요청이면 칸을 비우고 아이디에 커서. 값은 main에만 보내고 칸에서 지운다
+  const authEl = document.querySelector('#auth') as HTMLFormElement;
+  const authUser = document.querySelector('#auth-user') as HTMLInputElement;
+  const authPassword = document.querySelector('#auth-password') as HTMLInputElement;
+  let authId: number | null = null;
+  /**
+   * 사람이 띠에 치던 중에 답하지 않았는데 띠가 사라지거나 바뀌었다(페이지가 이동을 멈추거나 다시 이동, 검증 4회차 표 12).
+   * 그동안 다음 띠는 칸에 커서를 두지 않는다: 치던 비밀번호의 나머지가 새 띠(다른 사이트일 수 있음)로 가지 않게.
+   * 사람이 사람 창을 마우스로 누르거나 답하면 풀린다(키 입력으로는 풀지 않는다: 치던 글자가 그것이다)
+   */
+  let authInterrupted = false;
+  let authAnswered = false;
+  /** 띠가 보일 때의 활성 탭. 사람이 탭을 바꿔 띠가 가려진 것은 끊긴 것이 아니다(검증 5회차 m1) */
+  let authTab: number | null = null;
+  document.addEventListener('pointerdown', () => { authInterrupted = false; }, true);
+  const showAuth = (a: HumanState['auth'], activeId: number | null, switchByHuman: boolean) => {
+    const fresh = (a?.id ?? null) !== authId;
+    // 사람이 탭을 바꿔 띠가 가려진 것만 끊김이 아니다. 페이지가 탭을 닫아 옆 탭이 온 것은 끊김이다(검증 6회차)
+    const humanSwitch = activeId !== authTab && switchByHuman;
+    if (fresh && authId !== null && !authAnswered && !humanSwitch && authEl.contains(document.activeElement)) authInterrupted = true;
+    authTab = activeId;
+    if (fresh) authAnswered = false;
+    authId = a?.id ?? null;
+    authEl.hidden = !a;
+    authEl.dataset.host = a?.host ?? '';
+    authEl.classList.toggle('insecure', a?.insecure === true);
+    // 주소·문구·경고를 나눠 그린다: 긴 주소가 경고를 밀어내지 않게(표 5)
+    // 주소 칸은 오른쪽→왼쪽이라 창이 좁으면 앞이 잘린다(진짜 도메인인 끝이 남음). 앞뒤 LRM으로 글자 순서는 그대로 둔다
+    (authEl.querySelector('.host') as HTMLSpanElement).textContent = a ? `\u200e${a.shownHost}\u200e` : '';
+    (authEl.querySelector('.prefix') as HTMLSpanElement).hidden = a?.proxy !== true;
+    (authEl.querySelector('.msg') as HTMLSpanElement).textContent = a ? '에서 아이디와 비밀번호를 요구합니다' : '';
+    const warn = authEl.querySelector('.warn') as HTMLSpanElement;
+    warn.hidden = !a?.warning;
+    warn.textContent = a?.warning ? `⚠ ${a.warning}` : '';
+    authEl.title = a?.text ?? '';
+    if (fresh) {
+      authUser.value = '';
+      authPassword.value = '';
+      if (a && !authInterrupted) authUser.focus();
+      else if (authEl.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+    }
+  };
+  const cancelAuth = () => {
+    if (authId === null) return;
+    authAnswered = true;
+    authInterrupted = false;
+    api.command({ cmd: 'authCancel', id: authId });
+  };
+  authEl.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (authId === null) return;
+    authAnswered = true;
+    authInterrupted = false;
+    api.command({ cmd: 'authLogin', id: authId, username: authUser.value, password: authPassword.value });
+    authPassword.value = '';
+  });
+  authEl.querySelector('.cancel')?.addEventListener('click', cancelAuth);
+  // 한글 조합 취소의 Esc는 로그인을 취소하지 않는다(주소창과 같다, 자체 검토 2회차)
+  authEl.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); cancelAuth(); } });
+
   api.onState((s) => {
     showPermission(s.permission);
+    showAuth(s.auth, s.activeId, s.tabSwitchByHuman === true);
     // 보기 대상이 바뀌면(세션 ↔ 내 탭) 주소창에 남은 값·포커스를 버린다. 끝난 세션 주소로 내 탭이 이동하지 않게
     const switched = viewing !== s.viewing;
     viewing = s.viewing;

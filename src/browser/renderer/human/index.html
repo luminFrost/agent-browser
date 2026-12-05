@@ -39,6 +39,13 @@
       <button type="button" class="allow">허용</button>
       <button type="button" class="deny">허용 안 함</button>
     </div>
+    <form id="auth" hidden aria-label="사내 인증">
+      <span class="text"><span class="warn" hidden></span><span class="prefix" hidden>프록시</span><span class="host"></span><span class="msg"></span></span>
+      <input id="auth-user" autocomplete="off" spellcheck="false" placeholder="아이디" aria-label="아이디">
+      <input id="auth-password" type="password" autocomplete="off" placeholder="비밀번호" aria-label="비밀번호">
+      <button type="submit" class="login">로그인</button>
+      <button type="button" class="cancel">취소</button>
+    </form>
   </div>
   <div id="zoom-notice" hidden role="status"><span class="pct"></span> · <button type="button" class="reset">재설정</button></div>
   <p id="view-empty" hidden>이 세션에 열린 탭이 없습니다</p>

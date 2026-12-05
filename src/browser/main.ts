@@ -4,6 +4,8 @@ import { readSettings, writeSettings, THEME_MODES, type ThemeMode } from './sett
 import { cleanLabel } from '../shared/label';
 import { CONTENT_AREA, createHumanWindow, type HumanWindow } from './humanWindow';
 import { PermissionMemory, PermissionPrompts } from './sitePermissions';
+import { AuthPrompts } from './httpAuth';
+import { installAuthGate } from './gate/authGate';
 import { installPermissionGate } from './gate/permissionGate';
 import { createAgentSession, type AgentSession } from './agentSession';
 import { DOWNLOADS_FLAG, HIDDEN_FLAG, SHARED_PARTITION, USER_DATA_FLAG } from '../shared/constants';
@@ -45,7 +47,18 @@ const testFakeMedia = !app.isPackaged && process.env.AGENT_BROWSER_TEST_FAKE_MED
 if (testFakeMedia) app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 /** 사이트 권한: 사람이 고른 답(앱을 끌 때까지)과 묻는 중인 요청(띠) */
 const permissionMemory = new PermissionMemory();
-const permissionPrompts = new PermissionPrompts(permissionMemory, () => human?.permissionChanged());
+/** 권한 띠와 인증 띠는 같은 자리에 하나씩 보이므로 번호를 함께 써 먼저 온 것을 가린다(작업 20261204-http-auth A6) */
+let bandSeq = 0;
+const nextBandId = () => ++bandSeq;
+const permissionPrompts = new PermissionPrompts(permissionMemory, () => human?.permissionChanged(), nextBandId);
+/** 사내 인증: 내 탭에서 기다리는 아이디·비밀번호 묻기(작업 20261204-http-auth) */
+const authPrompts = new AuthPrompts(() => human?.permissionChanged(), nextBandId);
+/** 시험용(묶은 앱은 읽지 않는다): 프록시. 첫 요청부터 거치게 앱이 준비되기 전에 스위치로 넣고, 루프백도 거치게 한다(A8) */
+const testProxy = app.isPackaged ? undefined : process.env.AGENT_BROWSER_TEST_PROXY;
+if (testProxy) {
+  app.commandLine.appendSwitch('proxy-server', testProxy);
+  app.commandLine.appendSwitch('proxy-bypass-list', '<-loopback>');
+}
 
 const send = (m: BrowserReply, rid?: number) => process.send?.({ ...m, rid });
 let human: HumanWindow | undefined;
@@ -132,7 +145,7 @@ const shownTab = (): BrowserReply => {
   const s = human.shown();
   const focused = s.focusedContentsId;
   const focusedSession = focused === undefined ? null : [...agents.values()].find((a) => a.contentsIds.has(focused))?.sessionId ?? null;
-  const extra = { windowFullScreen: s.windowFullScreen, ...(s.htmlFullscreen !== undefined ? { htmlFullscreen: s.htmlFullscreen } : {}), ...(s.viewBounds ? { viewBounds: s.viewBounds } : {}) };
+  const extra = { ...(s.focusedContentsId !== undefined ? { focusedContentsId: s.focusedContentsId } : {}), windowFullScreen: s.windowFullScreen, ...(s.htmlFullscreen !== undefined ? { htmlFullscreen: s.htmlFullscreen } : {}), ...(s.viewBounds ? { viewBounds: s.viewBounds } : {}) };
   if (s.view === 'human') return { type: 'shownTab', view: 'human', exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount, ...extra };
   const targetId = s.contentsId === undefined ? undefined : agents.get(s.sessionId)?.targetIds.get(s.contentsId);
   return { type: 'shownTab', view: 'session', sessionId: s.sessionId, ...(targetId ? { targetId } : {}), exposed: s.exposed, content: s.content, focusedSession, focusedUi: s.focusedUi, windowFocused: s.windowFocused, offscreenFocusCount: s.offscreenFocusCount, ...extra };
@@ -659,6 +672,8 @@ app.whenReady().then(() => {
     isHuman: (contentsId) => human?.tabs.webContentsIds.includes(contentsId) ?? false,
     testDisplayFromFrame: testFakeMedia,
   });
+  // 사내 인증(작업 20261204-http-auth): 내 탭만 아이디·비밀번호를 띠로 묻고, 에이전트 탭은 거부
+  installAuthGate(authPrompts, { isHuman: (contentsId) => human?.tabs.webContentsIds.includes(contentsId) ?? false });
   installFormGate(shared, sessionOfContents, approvals);
   const downloadsDir = process.argv.find((a) => a.startsWith(DOWNLOADS_FLAG))?.slice(DOWNLOADS_FLAG.length) ?? app.getPath('downloads');
   installDownloadGate(shared, {
@@ -699,6 +714,10 @@ app.whenReady().then(() => {
     },
     permissionPrompt: (contentsId) => (contentsId === undefined ? undefined : permissionPrompts.current(contentsId)),
     permissionAnswer: (id, allow) => permissionPrompts.answer(id, allow),
+    authPrompt: (contentsId) => (contentsId === undefined ? undefined : authPrompts.current(contentsId)),
+    authLogin: (id, username, password) => authPrompts.login(id, username, password),
+    authCancel: (id) => authPrompts.cancel(id),
+    authPending: (id) => authPrompts.has(id),
   }, {
     initial: readSettings(app.getPath('userData')).followAgents,
     save: (on) => writeSettings(app.getPath('userData'), { ...readSettings(app.getPath('userData')), followAgents: on }),
