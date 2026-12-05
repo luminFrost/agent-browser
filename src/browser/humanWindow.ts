@@ -139,7 +139,7 @@ export interface HumanWindowEvents {
   /** 사람이 사이트 권한 띠에 답했다 */
   permissionAnswer?(id: number, allow: boolean): void;
   /** 이 내 탭이 묻는 아이디·비밀번호(작업 20261204-http-auth) */
-  authPrompt?(contentsId: number | undefined): { id: number; host: string; text: string; proxy: boolean; insecure: boolean } | undefined;
+  authPrompt?(contentsId: number | undefined): { id: number; host: string; shownHost: string; text: string; proxy: boolean; insecure: boolean; warning?: string } | undefined;
   authLogin?(id: number, username: string, password: string): void;
   authCancel?(id: number): void;
 }

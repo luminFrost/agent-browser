@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AuthPrompts, authDecision, authView } from './httpAuth';
+import { AuthPrompts, authDecision, authView, shortHost } from './httpAuth';
 
 // 작업 20261204-http-auth (docs/spec-http-auth.md, 막을 것 표)
 const PAGE = 'https://hr.example.com/home';
@@ -30,7 +30,7 @@ describe('authDecision: 누구에게 묻나', () => {
 describe('authView: 띠에 보일 것(표 5·8)', () => {
   it('요청한 host와 http 경고', () => {
     expect(authView({ isProxy: false, host: 'intra.example.com', port: 80, realm: 'HR', scheme: 'basic' }, 'http://intra.example.com/a'))
-      .toEqual({ host: 'intra.example.com', proxy: false, insecure: true, text: 'intra.example.com에서 아이디와 비밀번호를 요구합니다 · 암호화되지 않은 연결' });
+      .toMatchObject({ host: 'intra.example.com', shownHost: 'intra.example.com', proxy: false, insecure: true, text: 'intra.example.com에서 아이디와 비밀번호를 요구합니다 · 암호화되지 않은 연결' });
     expect(authView({ isProxy: false, host: 'intra.example.com', port: 443, realm: 'HR', scheme: 'basic' }, 'https://intra.example.com/a').insecure).toBe(false);
   });
   it('기본이 아닌 포트는 host에 붙인다', () => {
@@ -44,12 +44,31 @@ describe('authView: 띠에 보일 것(표 5·8)', () => {
   });
 });
 
+describe('표 5: 긴 host로 진짜 도메인과 경고를 가리지 못한다(검증 1회차)', () => {
+  it('shortHost는 길면 앞을 줄여 끝(진짜 도메인·포트)을 남긴다', () => {
+    const long = `hr.company.com.${'a'.repeat(60)}.evil.localhost:8080`;
+    const short = shortHost(long);
+    expect(short.startsWith('…')).toBe(true);
+    expect(short.endsWith('.evil.localhost:8080')).toBe(true);
+    expect(short.length).toBeLessThanOrEqual(48);
+    expect(shortHost('intra.example.com')).toBe('intra.example.com');
+  });
+  it('authView는 보일 host(shownHost)와 경고(warning)를 따로 준다. host는 줄이지 않은 값', () => {
+    const long = `hr.company.com.${'a'.repeat(60)}.evil.localhost`;
+    const v = authView({ isProxy: false, host: long, port: 80, realm: '', scheme: 'basic' }, `http://${long}/`);
+    expect(v.host).toBe(long);
+    expect(v.shownHost.endsWith('.evil.localhost')).toBe(true);
+    expect(v.warning).toBe('암호화되지 않은 연결');
+    expect(authView({ isProxy: false, host: 'a.com', port: 443, realm: '', scheme: 'basic' }, 'https://a.com/').warning).toBeUndefined();
+  });
+});
+
 describe('AuthPrompts: 기다리는 인증', () => {
   const setup = () => {
     let changes = 0;
     const prompts = new AuthPrompts(() => { changes++; });
     const got: [string, string | undefined, string | undefined][] = [];
-    const view = { host: 'h', proxy: false, insecure: true, text: 't' };
+    const view = { host: 'h', shownHost: 'h', proxy: false, insecure: true, text: 't' };
     const add = (contentsId: number, name: string) => prompts.add(contentsId, view, (u, p) => got.push([name, u, p]));
     return { prompts, got, add, changes: () => changes };
   };
@@ -77,6 +96,20 @@ describe('AuthPrompts: 기다리는 인증', () => {
     expect(t.got).toEqual([['a', undefined, undefined], ['b', undefined, undefined]]);
     expect(t.prompts.current(2)).toBeDefined();
   });
+  it('A7 멈추기·실패: 그 주소를 기다리던 인증만 취소한다(새 이동의 인증은 남는다, 검증 1회차)', () => {
+    let changes = 0;
+    const prompts = new AuthPrompts(() => { changes++; });
+    const got: string[] = [];
+    const view = { host: 'h', shownHost: 'h', proxy: false, insecure: false, text: 't' };
+    prompts.add(1, view, (u) => got.push(`a:${u ?? 'cancel'}`), 'http://h/a');
+    prompts.add(1, view, (u) => got.push(`b:${u ?? 'cancel'}`), 'http://h/b');
+    prompts.cancelUrl(1, 'http://h/a#x');
+    expect(got).toEqual(['a:cancel']);
+    expect(prompts.current(1)).toBeDefined();
+    prompts.cancelUrl(2, 'http://h/b');
+    expect(got).toEqual(['a:cancel']);
+    expect(changes).toBeGreaterThan(0);
+  });
   it('이미 끝난 id에 다시 답해도 아무 일도 없다', () => {
     const t = setup();
     const a = t.add(1, 'a');
@@ -88,6 +121,6 @@ describe('AuthPrompts: 기다리는 인증', () => {
   it('id는 넘겨받은 번호 생성기를 쓴다(권한 띠와 순서를 견줄 수 있게, A6)', () => {
     let n = 100;
     const prompts = new AuthPrompts(() => undefined, () => ++n);
-    expect(prompts.add(1, { host: 'h', proxy: false, insecure: false, text: 't' }, () => undefined)).toBe(101);
+    expect(prompts.add(1, { host: 'h', shownHost: 'h', proxy: false, insecure: false, text: 't' }, () => undefined)).toBe(101);
   });
 });

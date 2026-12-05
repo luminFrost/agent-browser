@@ -1,7 +1,7 @@
 // 사람 창 UI (주소창·탭 막대). 모듈이 아닌 스크립트로 읽힌다.
 interface HumanTabView { id: number; title: string; url: string; loading: boolean; favicon?: string }
 /** viewing이 있으면 그 세션의 탭을 보는 중이다(읽기 전용, spec-embedded-sessions) */
-interface HumanState { tabs: HumanTabView[]; activeId: number | null; canGoBack: boolean; canGoForward: boolean; viewing: string | null; viewingLabel?: string; zoom: number; permission?: { id: number; host: string; text: string }; auth?: { id: number; host: string; text: string; proxy: boolean; insecure: boolean } }
+interface HumanState { tabs: HumanTabView[]; activeId: number | null; canGoBack: boolean; canGoForward: boolean; viewing: string | null; viewingLabel?: string; zoom: number; permission?: { id: number; host: string; text: string }; auth?: { id: number; host: string; shownHost: string; text: string; proxy: boolean; insecure: boolean; warning?: string } }
 interface HumanApprovalView { id: string; sessionId: string; host: string; kind: 'form' | 'download'; detail?: string; expiresAt: number }
 /** 북마크(카드 20261125-bookmarks): 링크는 url, 폴더는 children */
 interface HumanBookmark { id: string; title: string; url?: string; icon?: string; children?: HumanBookmark[] }
@@ -126,7 +126,14 @@ interface Window {
     authEl.hidden = !a;
     authEl.dataset.host = a?.host ?? '';
     authEl.classList.toggle('insecure', a?.insecure === true);
-    (authEl.querySelector('.text') as HTMLSpanElement).textContent = a?.text ?? '';
+    // 주소·문구·경고를 나눠 그린다: 긴 주소가 경고를 밀어내지 않게(표 5)
+    // 주소 칸은 오른쪽→왼쪽이라 창이 좁으면 앞이 잘린다(진짜 도메인인 끝이 남음). 앞뒤 LRM으로 글자 순서는 그대로 둔다
+    (authEl.querySelector('.host') as HTMLSpanElement).textContent = a ? `\u200e${a.proxy ? '프록시 ' : ''}${a.shownHost}\u200e` : '';
+    (authEl.querySelector('.msg') as HTMLSpanElement).textContent = a ? '에서 아이디와 비밀번호를 요구합니다' : '';
+    const warn = authEl.querySelector('.warn') as HTMLSpanElement;
+    warn.hidden = !a?.warning;
+    warn.textContent = a?.warning ? `· ${a.warning}` : '';
+    authEl.title = a?.text ?? '';
     if (fresh) {
       authUser.value = '';
       authPassword.value = '';

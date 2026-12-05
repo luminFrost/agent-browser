@@ -174,7 +174,12 @@ body.viewing .tab .close { display: none; }
 /* 사내 인증 띠(작업 20261204-http-auth A1): 권한 띠와 같은 자리, 아이디·비밀번호 칸 */
 #auth { position: absolute; inset: 0; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: var(--warn-tint); border-bottom: 1px solid var(--line); font-size: 13px; }
 #auth[hidden] { display: none; }
-#auth .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 표 5: 주소는 앞을 줄인 값이 오고(main), 문구가 모자라면 주소 칸만 줄어든다. 경고는 줄지 않는다 */
+#auth .text { flex: 1; min-width: 0; display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
+#auth .host { flex: 0 1 auto; min-width: 40px; overflow: hidden; direction: rtl; text-overflow: ellipsis; text-align: left; font-weight: 600; }
+#auth .msg { flex: none; }
+#auth .warn { flex: none; margin-left: 6px; color: var(--danger); }
+#auth .warn[hidden] { display: none; }
 #auth input { flex: none; width: 140px; height: 20px; padding: 0 6px; border: 1px solid var(--field-line); border-radius: 4px; background: var(--field); color: var(--field-text); font: inherit; }
 #auth button { flex: none; height: 22px; padding: 0 12px; border-radius: 4px; font: inherit; border: 1px solid var(--button-line); background: var(--card); color: inherit; cursor: pointer; }
 #auth .login { border-color: var(--ok); color: var(--ok); }

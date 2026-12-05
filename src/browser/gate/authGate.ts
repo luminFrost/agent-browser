@@ -24,10 +24,23 @@ export function installAuthGate(prompts: AuthPrompts, options: AuthGateOptions):
       prompts.cancelTab(id); // 기다리는 동안 다른 문서로 가면 취소(A7)
     });
     wc.on('did-redirect-navigation', (d) => { if (d.isMainFrame) mainNav.set(id, noHash(d.url)); });
-    wc.on('did-navigate', () => mainNav.delete(id));
-    // 다운로드·204처럼 끝까지 가지 않은 본문 이동도 기록을 지운다(같은 주소의 iframe이 본문 이동으로 보이지 않게, 자체 검토 2회차)
-    wc.on('did-stop-loading', () => mainNav.delete(id));
-    wc.on('did-fail-load', (_ev, _code, _desc, _url, isMainFrame) => { if (isMainFrame) mainNav.delete(id); });
+    // 끝난 이동이 기록된 그 이동일 때만 지운다: 앞 이동이 늦게 끊기는 신호가 새 이동의 기록을 지우지 않게(검증 1회차)
+    const forget = (url: string) => { if (mainNav.get(id) === noHash(url)) mainNav.delete(id); };
+    wc.on('did-navigate', (_ev, url) => forget(url));
+    // 다운로드·204처럼 끝까지 가지 않은 본문 이동도 불러오기가 다 멈추면 지운다(같은 주소의 iframe이 본문 이동으로 보이지 않게, 자체 검토 2회차)
+    // 멈추기(✕·Esc)는 실패 신호 없이 불러오기만 멈출 수 있다: 그때 기다리던 본문 이동의 띠도 취소한다(A7, 검증 1회차)
+    wc.on('did-stop-loading', () => {
+      if (wc.isLoading()) return;
+      const url = mainNav.get(id);
+      mainNav.delete(id);
+      if (url !== undefined) prompts.cancelUrl(id, url);
+    });
+    // 본문 이동이 멈추거나(✕·Esc) 실패하면 그 주소를 기다리던 띠를 취소한다(A7, 검증 1회차)
+    wc.on('did-fail-load', (_ev, _code, _desc, url, isMainFrame) => {
+      if (!isMainFrame) return;
+      forget(url);
+      prompts.cancelUrl(id, url);
+    });
     wc.once('destroyed', () => { mainNav.delete(id); prompts.cancelTab(id); });
   });
 
@@ -37,6 +50,6 @@ export function installAuthGate(prompts: AuthPrompts, options: AuthGateOptions):
     const decision = authDecision({ isHuman, isMainFrameNavigation, isProxy: authInfo.isProxy, requestUrl: details.url, pageUrl: wc?.getURL() ?? '' });
     if (decision === 'deny' || wc === null) return; // 막지 않으면 Electron이 취소한다(401·407 페이지)
     event.preventDefault();
-    prompts.add(wc.id, authView(authInfo, details.url), callback);
+    prompts.add(wc.id, authView(authInfo, details.url), callback, details.url);
   });
 }

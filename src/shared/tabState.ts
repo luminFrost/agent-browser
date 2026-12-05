@@ -83,7 +83,7 @@ export interface HumanToolbarState extends TabStripState {
   /** 지금 내 탭이 묻는 사이트 권한(띠). 없거나 세션을 보는 중이면 없다(작업 20261203-site-permissions P2) */
   permission?: { id: number; host: string; text: string };
   /** 지금 내 탭이 묻는 아이디·비밀번호(띠). 권한 띠와 함께 기다리면 먼저 온 하나만 보인다(작업 20261204-http-auth) */
-  auth?: { id: number; host: string; text: string; proxy: boolean; insecure: boolean };
+  auth?: { id: number; host: string; shownHost: string; text: string; proxy: boolean; insecure: boolean; warning?: string };
 }
 
 /** 지켜보기 패널에 보이는 세션 하나(R11) */

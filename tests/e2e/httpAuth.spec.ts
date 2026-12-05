@@ -249,9 +249,11 @@ test('A8·표 8: 인증을 요구하는 프록시는 "프록시"와 프록시 �
     await waitFor(async () => (await titleOf(`${server.base}/a`)) === 'Page A', '프록시를 거쳐 열림');
     expect(proxy.hits.some((h) => h.startsWith('ok '))).toBe(true);
 
-    const p = await agentPage();
-    const res = await p.goto(`${server.base}/b`).catch(() => null);
-    test.info().annotations.push({ type: '프록시 에이전트', description: String(res?.status()) });
+    // 표 10: 에이전트 탭 요청에 붙는 프록시 인증도 에이전트에게 보이지 않는다
+    const okBefore = proxy.hits.filter((h) => h.startsWith('ok ')).length;
+    const all = JSON.stringify(await agentNetworkEvents(`${server.base}/b`));
+    expect(proxy.hits.filter((h) => h.startsWith('ok ')).length).toBeGreaterThan(okBefore); // 전제: 에이전트 요청도 프록시 인증을 거쳤다
+    for (const secret of secretForms()) expect(all).not.toContain(secret);
     expect((await authBand()).visible).toBe(false);
   } finally { await proxy.close(); }
 });
@@ -379,4 +381,75 @@ test('표 4: 끝나지 않은 본문 이동(다운로드)의 주소와 같은 �
   await waitFor(async () => server.hits.some((h) => h.startsWith('AUTH-IFRAME')), '전제: iframe 요청이 인증을 요구했다');
   await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
   expect((await authBand()).visible).toBe(false);
+});
+
+// 검증 1회차 FAIL 고침
+/** 아이디:비밀번호가 들어갈 수 있는 모든 꼴(원문·base64) */
+const secretForms = () => [AUTH_PASSWORD, Buffer.from(`${AUTH_USER}:${AUTH_PASSWORD}`).toString('base64')];
+/** 새 세션의 에이전트가 원본 CDP로 Network를 켜고 url을 열 때 받은 모든 메시지 */
+async function agentNetworkEvents(url: string): Promise<{ method: string }[]> {
+  const s = await createSession(app);
+  const ws = ((await (await fetch(s.browserUrl + 'json/version')).json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl;
+  const agent = await CdpClient.connect(ws);
+  try {
+    const { targetInfos } = await agent.send('Target.getTargets') as { targetInfos: { targetId: string; type: string }[] };
+    const { sessionId } = await agent.send('Target.attachToTarget', { targetId: targetInfos.find((t) => t.type === 'page')!.targetId, flatten: true }) as { sessionId: string };
+    await agent.send('Network.enable', {}, sessionId);
+    await agent.send('Page.enable', {}, sessionId);
+    await agent.send('Page.navigate', { url }, sessionId);
+    await waitFor(async () => agent.events.some((e) => e.method === 'Network.loadingFinished'), '에이전트 탭이 열림', 10_000);
+    await waitFor(async () => agent.events.some((e) => e.method === 'Network.requestWillBeSentExtraInfo'), '전제: 실제 보낸 헤더 이벤트가 왔다');
+    return [...agent.events];
+  } finally { agent.close(); }
+}
+
+test('A10·표 10: 사람이 로그인한 사이트를 에이전트 탭이 열어도 에이전트가 받는 CDP 메시지에 비밀번호가 없다', async () => {
+  app = await launch();
+  await go(`${server.base}/auth`);
+  await authShown('띠');
+  await login(AUTH_USER, AUTH_PASSWORD);
+  await waitFor(async () => (await titleOf(`${server.base}/auth`)) === 'Authed', '사람 탭 로그인');
+
+  const events = await agentNetworkEvents(`${server.base}/auth?agent=1`);
+  expect(server.hits).toContain('AUTH ok /auth'); // 전제: 에이전트 요청에도 인증이 붙었다(표 3)
+  const all = JSON.stringify(events);
+  expect(all.toLowerCase()).toContain('authorization'); // 전제: 헤더 이름은 있다(값만 가린다)
+  for (const secret of secretForms()) expect(all).not.toContain(secret);
+});
+
+test('표 5: 긴 host로도 띠의 끝(진짜 도메인·포트)과 "암호화되지 않은 연결" 경고가 잘리지 않는다', async () => {
+  app = await launch();
+  const port = new URL(server.base).port;
+  const host = `hr.company.com.${'a'.repeat(60)}.evil.localhost`;
+  await go(`http://${host}:${port}/auth`);
+  const b = await authShown('띠');
+  expect(b.host).toBe(`${host}:${port}`);
+  const look = await ui<{ shown: string; warnVisible: boolean; hostEnd: boolean }>(`(() => {
+    const band = document.querySelector('#auth').getBoundingClientRect();
+    const warn = document.querySelector('#auth .warn');
+    const r = warn.getBoundingClientRect();
+    const shown = document.querySelector('#auth .host').textContent.replaceAll('\\u200e', '');
+    return { shown, warnVisible: !warn.hidden && r.width > 0 && r.right <= band.right && warn.scrollWidth <= warn.clientWidth + 1, hostEnd: shown.endsWith('.evil.localhost:${port}') };
+  })()`);
+  expect(look.hostEnd).toBe(true);
+  expect(look.warnVisible).toBe(true);
+  await cancel();
+});
+
+test('A7: 띠가 떠 있는 동안 멈추기(✕)를 누르면 띠가 사라진다', async () => {
+  app = await launch();
+  await go(`${server.base}/auth`);
+  await authShown('띠');
+  await ui(`document.querySelector('#reload').click()`); // 불러오는 중이라 멈추기(✕)다
+  await authGone('멈추면 띠 사라짐');
+  expect(authHits()).toEqual([]);
+});
+
+test('A1: 느린 이동이 끝나기 전에 인증 페이지로 가도 띠가 뜬다(앞 이동이 끊기는 신호가 새 이동 기록을 지우지 않는다)', async () => {
+  app = await launch();
+  await go(`${server.base}/slow?ms=3000`);
+  await waitFor(async () => server.hits.some((h) => h.startsWith('GET /slow')), '전제: 느린 이동이 시작됨');
+  await go(`${server.base}/auth`);
+  await authShown('띠');
+  await cancel();
 });
