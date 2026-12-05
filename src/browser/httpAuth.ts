@@ -63,9 +63,13 @@ export function authView(info: { isProxy: boolean; host: string; port: number; r
 /**
  * 같은 인증 요구인가를 가리는 값(프록시 여부·host·port·realm·scheme). 크롬처럼 같은 요구는 한 번만 묻는다(검증 3회차 M1)
  */
-export function authKey(info: { isProxy: boolean; host: string; port: number; realm: string; scheme: string }): string {
-  return JSON.stringify([info.isProxy, info.host.toLowerCase(), info.port, info.realm, info.scheme.toLowerCase()]);
+export function authKey(info: { isProxy: boolean; host: string; port: number; realm: string; scheme: string }, requestUrl: string): string {
+  // 서버 인증은 요청 주소의 프로토콜까지 같아야 같은 요구다(크롬의 인증 기억도 origin 단위). 빠지면 https 띠에 넣은 값이
+  // 사람이 보지 못한 같은 host·port의 http 요청에도 평문으로 간다(마지막 검증). 프록시는 요청 주소와 상관없다
+  const protocol = info.isProxy ? '' : protocolOf(requestUrl);
+  return JSON.stringify([info.isProxy, protocol, info.host.toLowerCase(), info.port, info.realm, info.scheme.toLowerCase()]);
 }
+const protocolOf = (url: string): string => { try { return new URL(url).protocol; } catch { return ''; } };
 
 /** 띠 하나에 묶여 답을 기다리는 요청. url: 인증을 요구한 요청 주소(멈추기·실패 때 그 요청만 뺀다) */
 interface Waiter { url?: string; resolve(username?: string, password?: string): void }

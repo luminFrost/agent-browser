@@ -50,6 +50,6 @@ export function installAuthGate(prompts: AuthPrompts, options: AuthGateOptions):
     const decision = authDecision({ isHuman, isMainFrameNavigation, isProxy: authInfo.isProxy, requestUrl: details.url, pageUrl: wc?.getURL() ?? '' });
     if (decision === 'deny' || wc === null) return; // 막지 않으면 Electron이 취소한다(401·407 페이지)
     event.preventDefault();
-    prompts.add(wc.id, authView(authInfo, details.url), callback, details.url, authKey(authInfo)); // 같은 인증 요구는 띠 하나로(검증 3회차)
+    prompts.add(wc.id, authView(authInfo, details.url), callback, details.url, authKey(authInfo, details.url)); // 같은 인증 요구는 띠 하나로(검증 3회차)
   });
 }

@@ -30,10 +30,18 @@ describe('authDecision: 누구에게 묻나', () => {
 describe('authKey: 같은 인증 요구(검증 3회차 M1)', () => {
   it('프록시 여부·host·port·realm·scheme이 모두 같아야 같다', () => {
     const base = { isProxy: false, host: 'h', port: 80, realm: 'r', scheme: 'basic' };
-    expect(authKey(base)).toBe(authKey({ ...base }));
+    const url = 'https://h:80/a';
+    expect(authKey(base, url)).toBe(authKey({ ...base }, 'https://h:80/b'));
     for (const diff of [{ isProxy: true }, { host: 'g' }, { port: 81 }, { realm: 'q' }, { scheme: 'digest' }]) {
-      expect(authKey({ ...base, ...diff })).not.toBe(authKey(base));
+      expect(authKey({ ...base, ...diff }, url)).not.toBe(authKey(base, url));
     }
+  });
+  it('요청 주소의 프로토콜이 다르면 다른 요구다: https 띠에 넣은 값이 보지 못한 http 요청으로 가지 않게(마지막 검증)', () => {
+    const base = { isProxy: false, host: 'intranet', port: 8443, realm: 'r', scheme: 'basic' };
+    expect(authKey(base, 'https://intranet:8443/')).not.toBe(authKey(base, 'http://intranet:8443/'));
+    // 프록시는 요청 주소와 상관없이 같은 프록시의 같은 요구다
+    const proxy = { ...base, isProxy: true };
+    expect(authKey(proxy, 'https://a.example/')).toBe(authKey(proxy, 'http://b.example/'));
   });
 });
 
