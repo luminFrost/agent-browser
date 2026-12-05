@@ -60,22 +60,36 @@ export function authView(info: { isProxy: boolean; host: string; port: number; r
   return { host, shownHost: shortHost(host), proxy: info.isProxy, insecure, ...(warning ? { warning } : {}), text };
 }
 
-interface Pending { id: number; contentsId: number; view: AuthView; url?: string; resolve(username?: string, password?: string): void }
+/**
+ * 같은 인증 요구인가를 가리는 값(프록시 여부·host·port·realm·scheme). 크롬처럼 같은 요구는 한 번만 묻는다(검증 3회차 M1)
+ */
+export function authKey(info: { isProxy: boolean; host: string; port: number; realm: string; scheme: string }): string {
+  return JSON.stringify([info.isProxy, info.host.toLowerCase(), info.port, info.realm, info.scheme.toLowerCase()]);
+}
+
+/** 띠 하나에 묶여 답을 기다리는 요청. url: 인증을 요구한 요청 주소(멈추기·실패 때 그 요청만 뺀다) */
+interface Waiter { url?: string; resolve(username?: string, password?: string): void }
+interface Pending { id: number; contentsId: number; key?: string; view: AuthView; waiters: Waiter[] }
 const noHash = (url: string) => url.split('#')[0];
 
 /**
  * 내 탭에서 기다리는 인증. 탭마다 차례로 하나씩 보인다. 로그인이면 값을 Electron에 넘기고 곧바로 버린다(저장하지 않는다, 표 7).
- * 취소·탭 닫기·이동이면 값 없이 끝난다(401 페이지)
+ * 취소·탭 닫기·이동이면 값 없이 끝난다(401 페이지).
+ * 같은 탭의 같은 인증 요구(key)는 띠 하나로 묶고, 로그인하면 같은 요구를 기다리는 요청을 모든 탭에서 함께 끝낸다(크롬과 같음, 검증 3회차 M1).
+ * 페이지가 끊은 요청(Electron이 알리지 않음)은 묶인 띠 안에서 답을 받아도 아무 일이 없어, 띠가 쌓이지 않는다(검증 3회차 M2)
  */
 export class AuthPrompts {
   private pending: Pending[] = [];
   private ownId = 0;
   constructor(private readonly onChange: () => void, private readonly nextId: () => number = () => ++this.ownId) {}
 
-  /** url: 인증을 요구한 요청 주소(멈추기·실패 때 그 요청의 인증만 취소한다) */
-  add(contentsId: number, view: AuthView, resolve: (username?: string, password?: string) => void, url?: string): number {
+  /** url: 인증을 요구한 요청 주소. key: 같은 인증 요구를 가리는 값(authKey). 같은 탭에 같은 key가 기다리면 그 띠에 묶고 그 id를 돌려준다 */
+  add(contentsId: number, view: AuthView, resolve: (username?: string, password?: string) => void, url?: string, key?: string): number {
+    const waiter: Waiter = { resolve, ...(url !== undefined ? { url: noHash(url) } : {}) };
+    const same = key === undefined ? undefined : this.pending.find((p) => p.contentsId === contentsId && p.key === key);
+    if (same) { same.waiters.push(waiter); return same.id; }
     const id = this.nextId();
-    this.pending.push({ id, contentsId, view, resolve, ...(url !== undefined ? { url: noHash(url) } : {}) });
+    this.pending.push({ id, contentsId, view, waiters: [waiter], ...(key !== undefined ? { key } : {}) });
     this.onChange();
     return id;
   }
@@ -85,19 +99,35 @@ export class AuthPrompts {
     return p && { id: p.id, ...p.view };
   }
 
-  login(id: number, username: string, password: string): void { this.finish((p) => p.id === id, username, password); }
+  login(id: number, username: string, password: string): void {
+    const p = this.pending.find((x) => x.id === id);
+    if (!p) return;
+    this.finish((x) => x.id === id || (p.key !== undefined && x.key === p.key), username, password);
+  }
   cancel(id: number): void { this.finish((p) => p.id === id); }
   cancelTab(contentsId: number): void { this.finish((p) => p.contentsId === contentsId); }
-  /** 본문 이동이 멈추거나 실패했다: 그 주소를 기다리던 인증만 취소(새 이동의 인증은 남긴다, A7·검증 1회차) */
-  cancelUrl(contentsId: number, url: string): void { this.finish((p) => p.contentsId === contentsId && p.url === noHash(url)); }
+  /** 본문 이동이 멈추거나 실패했다: 그 주소를 기다리던 요청만 뺀다(새 이동의 인증은 남긴다, A7·검증 1회차). 띠에 남은 요청이 없으면 띠도 없앤다 */
+  cancelUrl(contentsId: number, url: string): void {
+    const target = noHash(url);
+    const dropped: Waiter[] = [];
+    for (const p of this.pending) {
+      if (p.contentsId !== contentsId) continue;
+      dropped.push(...p.waiters.filter((w) => w.url === target));
+      p.waiters = p.waiters.filter((w) => w.url !== target);
+    }
+    if (!dropped.length) return;
+    this.pending = this.pending.filter((p) => p.waiters.length > 0);
+    for (const w of dropped) w.resolve();
+    this.onChange();
+  }
 
   private finish(match: (p: Pending) => boolean, username?: string, password?: string): void {
     const done = this.pending.filter(match);
     if (!done.length) return;
     this.pending = this.pending.filter((p) => !match(p));
-    for (const p of done) {
-      if (username === undefined) p.resolve();
-      else p.resolve(username, password);
+    for (const w of done.flatMap((p) => p.waiters)) {
+      if (username === undefined) w.resolve();
+      else w.resolve(username, password);
     }
     this.onChange();
   }

@@ -140,6 +140,16 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
           const frame = which === 'otherframe' ? `http://localhost:${port}/auth` : '/auth';
           return res.end(html('Auth sub', `<iframe id="f" src="${frame}"></iframe>`));
         }
+        // 검증 3회차 M1: 같은 인증을 요구하는 이미지 셋이 함께 기다린다
+        if (which === 'many') return res.end(html('Auth sub', [1, 2, 3].map((n) => `<img src="/auth/img?n=${n}">`).join('')));
+        // 검증 3회차 M2: 시간 제한으로 끊기는 요청이 이어 오고, 끝에 끊기지 않는 요청 하나
+        if (which === 'abort') {
+          return res.end(html('Auth sub', `<script>
+            const go = (n) => fetch('/auth/img?n=' + n, { signal: AbortSignal.timeout(300) }).catch(() => {});
+            go('a1'); setTimeout(() => go('a2'), 500); setTimeout(() => go('a3'), 1000);
+            setTimeout(() => { const i = new Image(); i.src = '/auth/img?n=final'; document.body.append(i); }, 1500);
+          </script>`));
+        }
         const src = which === 'other' ? `http://localhost:${port}/auth/img` : '/auth/img';
         return res.end(html('Auth sub', `<img id="i" src="${src}">`));
       }

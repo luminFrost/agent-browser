@@ -500,3 +500,26 @@ test('표 4·9: 인증 띠가 이미 기다리는 내 탭은 전체 화면에 �
   expect((await authBand()).visible).toBe(true);
   await cancel();
 });
+
+test('검증 3회차 M1: 같은 인증을 함께 기다리는 하위 요청 셋은 띠 하나로 묻고, 한 번 로그인하면 모두 열린다', async () => {
+  app = await launch();
+  await go(`${server.base}/auth-sub?which=many`);
+  await authShown('같은 인증 요구 띠');
+  await waitFor(async () => [1, 2, 3].every((n) => server.hits.includes(`GET /auth/img?n=${n}`)), '전제: 세 요청이 모두 인증 없이 갔다');
+  await login(AUTH_USER, AUTH_PASSWORD);
+  await waitFor(async () => authHits().filter((h) => h === 'AUTH ok /auth/img').length >= 3, '한 번 로그인으로 세 요청이 모두 열림');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect((await authBand()).visible).toBe(false);
+});
+
+test('검증 3회차 M2: 기다리던 요청이 끊겨도 띠가 쌓이지 않고, 한 번 로그인하면 남은 요청이 열린다', async () => {
+  app = await launch();
+  await go(`${server.base}/auth-sub?which=abort`);
+  await authShown('띠');
+  await waitFor(async () => server.hits.includes('GET /auth/img?n=final'), '전제: 끊긴 요청들 뒤에 마지막 요청이 갔다');
+  expect(['a1', 'a2', 'a3'].every((n) => server.hits.includes(`GET /auth/img?n=${n}`))).toBe(true); // 전제: 끊긴 요청들이 실제로 갔다
+  await login(AUTH_USER, AUTH_PASSWORD);
+  await waitFor(async () => authHits().includes('AUTH ok /auth/img'), '한 번 로그인으로 남은 요청이 열림');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect((await authBand()).visible).toBe(false);
+});
