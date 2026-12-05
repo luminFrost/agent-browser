@@ -141,12 +141,22 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
         const after = then === 'again' ? `window.stop(); setTimeout(() => { location = '${intranet}/auth?evil=2'; }, 100);`
           : then === 'popup' ? "window.open('/b');"
             : then === 'focus' ? 'setInterval(() => window.focus(), 100);'
+              : then === 'alert' ? "new Image().src = '/evil-alert-open'; setTimeout(() => { alert('evil'); new Image().src = '/evil-alert-closed'; }, 50);"
               : then === 'stop' ? 'window.stop();' : '';
         return res.end(html('Evil', `<script>
           window.keys = ''; addEventListener('keydown', (e) => { window.keys += e.key; }, true);
           addEventListener('focus', () => { new Image().src = '/evil-focused'; }); // 이동이 걸린 문서는 평가로 읽을 수 없어 서버에 알린다
           setTimeout(() => { location = '${intranet}/auth?evil=1'; }, 200);
           setTimeout(() => { ${after} }, ${Number(url.searchParams.get('ms') ?? '2500')});
+        </script>`));
+      }
+      // 검증 6회차 표 13: 나쁜 페이지(localhost)가 사내 인증 팝업(127.0.0.1)을 열고, 자기 사이트의 인증 요청도 기다리게 둔 뒤 팝업을 닫는다
+      case '/auth-opener': {
+        const intranet = `http://127.0.0.1:${(req.headers.host ?? '').split(':')[1]}`;
+        return res.end(html('Opener', `<script>
+          const a = window.open('${intranet}/auth?pop=1');
+          setTimeout(() => { new Image().src = '/auth/img?n=opener'; }, 300);
+          setTimeout(() => a && a.close(), ${Number(url.searchParams.get('ms') ?? '2500')});
         </script>`));
       }
       // 인증 없는 페이지 안에 같은 origin(127.0.0.1)과 다른 origin(localhost)의 인증 이미지. which=same|other

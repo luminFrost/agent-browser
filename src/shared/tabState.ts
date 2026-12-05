@@ -84,6 +84,8 @@ export interface HumanToolbarState extends TabStripState {
   permission?: { id: number; host: string; text: string };
   /** 지금 내 탭이 묻는 아이디·비밀번호(띠). 권한 띠와 함께 기다리면 먼저 온 하나만 보인다(작업 20261204-http-auth) */
   auth?: { id: number; host: string; shownHost: string; text: string; proxy: boolean; insecure: boolean; warning?: string };
+  /** 마지막 활성 탭 전환을 사람이 했는가(탭 누름·단축키). 페이지가 탭을 닫아 바뀐 것은 아니다(작업 20261204-http-auth 표 13) */
+  tabSwitchByHuman?: boolean;
 }
 
 /** 지켜보기 패널에 보이는 세션 하나(R11) */

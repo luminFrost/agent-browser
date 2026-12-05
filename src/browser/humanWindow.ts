@@ -186,12 +186,21 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     const band = permission && auth ? (permission.id < auth.id ? { permission } : { auth }) : { ...(permission ? { permission } : {}), ...(auth ? { auth } : {}) };
     return { ...tabs.state(), viewing: null, zoom: active ? zoomPercent(factorOf(active)) : 100, ...band };
   };
+  /**
+   * 사람이 낸 명령(사람 창 UI·단축키)을 처리하는 중인가. 활성 탭이 이 안에서 바뀌었을 때만 사람이 탭을 바꾼 것으로 본다.
+   * 페이지가 탭을 닫아 옆 탭이 앞으로 온 것은 사람이 바꾼 것이 아니다(검증 6회차 표 13)
+   */
+  let humanCommandDepth = 0;
+  const byHuman = <T>(run: () => T): T => { humanCommandDepth++; try { return run(); } finally { humanCommandDepth--; } };
+  let lastActiveId: number | null = null;
+  let tabSwitchByHuman = false;
   /** 툴바 상태를 보낸다. 인증 띠가 보이고 사라지는 것에 맞춰 키보드 포커스도 옮긴다(탭 전환·세션 보기 포함, 자체 검토 2회차) */
   const sendToolbar = () => {
     if (win.isDestroyed()) return;
     const state = toolbarState();
+    if (state.activeId !== lastActiveId) { lastActiveId = state.activeId; tabSwitchByHuman = humanCommandDepth > 0; }
     moveAuthFocus(state.auth);
-    win.webContents.send('human:state', state);
+    win.webContents.send('human:state', { ...state, tabSwitchByHuman });
   };
   /**
    * 인증 띠의 키보드(작업 20261204-http-auth A1): 띠가 새로 보이면 사람 창 UI로 포커스를 옮겨 아이디·비밀번호가 페이지로 가지 않게 하고,
@@ -609,7 +618,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     sendSessions();
   };
 
-  const onCommand = (event: Electron.IpcMainEvent, c: HumanCommand) => {
+  const onCommand = (event: Electron.IpcMainEvent, c: HumanCommand) => byHuman(() => handleCommand(event, c));
+  const handleCommand = (event: Electron.IpcMainEvent, c: HumanCommand) => {
     // 사람 창 UI가 보낸 것만 받는다: 그 webContents이고, 보낸 프레임이 UI 파일이어야 한다
     if (event.sender !== win.webContents || !isHumanUiUrl(event.senderFrame?.url, uiUrl)) return;
     switch (c.cmd) {
@@ -691,7 +701,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     win.webContents.send('human:bookmarkPrompt', p);
   };
   const toast = (text: string) => { if (!win.isDestroyed()) win.webContents.send('human:toast', text); };
-  const runTab = (a: TabAction) => {
+  const runTab = (a: TabAction) => byHuman(() => runTabAction(a));
+  const runTabAction = (a: TabAction) => {
     // 새 탭·닫은 탭 다시 열기는 세션을 보는 중이어도 내 탭으로 돌아와서 한다(Chrome에서 새 탭은 언제나 된다)
     if (a === 'newTab' || a === 'reopenTab') {
       if (viewing !== null) { setFollow(false); setViewing(null); }
@@ -846,7 +857,8 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     },
     // 지금 보는 세션이 승인을 기다리면 다른 세션의 새 요청으로 화면을 옮기지 않는다(답할 화면을 빼앗지 않게, 카드 20261123-qa-followups Q2).
     // 새 요청은 승인 줄·알림·Dock으로 알린다
-    attention: (sessionId) => { if (follow && sessions.has(sessionId) && (viewing === sessionId || !holdForApproval())) setViewing(sessionId); },
+    // 인증 띠가 보이는 동안은 승인 요청으로도 화면을 옮기지 않는다(검증 6회차 표 13). 승인은 패널에 그대로 보인다
+    attention: (sessionId) => { if (follow && sessions.has(sessionId) && !holdForAuth() && (viewing === sessionId || !holdForApproval())) setViewing(sessionId); },
     showSession: (sessionId) => { if (sessions.has(sessionId)) setViewing(sessionId); },
   };
 }

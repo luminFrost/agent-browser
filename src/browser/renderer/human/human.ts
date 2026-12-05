@@ -1,7 +1,7 @@
 // 사람 창 UI (주소창·탭 막대). 모듈이 아닌 스크립트로 읽힌다.
 interface HumanTabView { id: number; title: string; url: string; loading: boolean; favicon?: string }
 /** viewing이 있으면 그 세션의 탭을 보는 중이다(읽기 전용, spec-embedded-sessions) */
-interface HumanState { tabs: HumanTabView[]; activeId: number | null; canGoBack: boolean; canGoForward: boolean; viewing: string | null; viewingLabel?: string; zoom: number; permission?: { id: number; host: string; text: string }; auth?: { id: number; host: string; shownHost: string; text: string; proxy: boolean; insecure: boolean; warning?: string } }
+interface HumanState { tabs: HumanTabView[]; activeId: number | null; canGoBack: boolean; canGoForward: boolean; viewing: string | null; viewingLabel?: string; zoom: number; permission?: { id: number; host: string; text: string }; auth?: { id: number; host: string; shownHost: string; text: string; proxy: boolean; insecure: boolean; warning?: string }; tabSwitchByHuman?: boolean }
 interface HumanApprovalView { id: string; sessionId: string; host: string; kind: 'form' | 'download'; detail?: string; expiresAt: number }
 /** 북마크(카드 20261125-bookmarks): 링크는 url, 폴더는 children */
 interface HumanBookmark { id: string; title: string; url?: string; icon?: string; children?: HumanBookmark[] }
@@ -130,9 +130,11 @@ interface Window {
   /** 띠가 보일 때의 활성 탭. 사람이 탭을 바꿔 띠가 가려진 것은 끊긴 것이 아니다(검증 5회차 m1) */
   let authTab: number | null = null;
   document.addEventListener('pointerdown', () => { authInterrupted = false; }, true);
-  const showAuth = (a: HumanState['auth'], activeId: number | null) => {
+  const showAuth = (a: HumanState['auth'], activeId: number | null, switchByHuman: boolean) => {
     const fresh = (a?.id ?? null) !== authId;
-    if (fresh && authId !== null && !authAnswered && activeId === authTab && authEl.contains(document.activeElement)) authInterrupted = true;
+    // 사람이 탭을 바꿔 띠가 가려진 것만 끊김이 아니다. 페이지가 탭을 닫아 옆 탭이 온 것은 끊김이다(검증 6회차)
+    const humanSwitch = activeId !== authTab && switchByHuman;
+    if (fresh && authId !== null && !authAnswered && !humanSwitch && authEl.contains(document.activeElement)) authInterrupted = true;
     authTab = activeId;
     if (fresh) authAnswered = false;
     authId = a?.id ?? null;
@@ -175,7 +177,7 @@ interface Window {
 
   api.onState((s) => {
     showPermission(s.permission);
-    showAuth(s.auth, s.activeId);
+    showAuth(s.auth, s.activeId, s.tabSwitchByHuman === true);
     // 보기 대상이 바뀌면(세션 ↔ 내 탭) 주소창에 남은 값·포커스를 버린다. 끝난 세션 주소로 내 탭이 이동하지 않게
     const switched = viewing !== s.viewing;
     viewing = s.viewing;

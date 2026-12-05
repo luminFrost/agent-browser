@@ -1,7 +1,7 @@
 import { test, expect, chromium, type Browser, type Page } from '@playwright/test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { launch, createSession, humanUi, evaluate, targets, waitFor, shown, tempDir, CdpClient } from './helpers';
+import { launch, createSession, humanUi, evaluate, targets, waitFor, shown, tempDir, CdpClient, approvals } from './helpers';
 import { startTestServer, startAuthProxy, AUTH_USER, AUTH_PASSWORD, type TestServer } from '../fixtures/server';
 import type { RunningApp } from '../../src/launcher/app';
 
@@ -525,7 +525,7 @@ test('검증 3회차 M2: 기다리던 요청이 끊겨도 띠가 쌓이지 않�
 });
 
 // 검증 4회차 표 12(사람 결정 "막는다"): 사람이 답하지 않았는데 페이지 때문에 띠가 사라지거나 바뀌면, 치던 글자가 그 페이지나 새 띠로 가지 않는다
-async function evilBand(then: 'stop' | 'again' | 'popup' | 'focus' | 'wait', options: { keepFollow?: boolean } = {}) {
+async function evilBand(then: 'stop' | 'again' | 'popup' | 'focus' | 'alert' | 'wait', options: { keepFollow?: boolean } = {}) {
   app = await launch({ hidden: false, ...options });
   const evilBase = server.base.replace('127.0.0.1', 'localhost'); // 나쁜 페이지는 다른 사이트
   await go(`${evilBase}/auth-evil?then=${then}`);
@@ -615,4 +615,37 @@ test('표 13: 띠에 치는 중에 사람이 다른 탭에 갔다 돌아오면(�
   await ui(`document.querySelectorAll('#tabs .tab')[0].click()`);
   await authShown('돌아오면 다시 보임');
   await waitFor(() => ui<boolean>(`document.activeElement?.id === 'auth-user'`), '아이디 칸에 커서');
+});
+
+// 검증 6회차 뒤 사람 결정: 표 13 원칙에서 빠진 길
+test('표 13: 띠에 치는 중에 페이지가 그 탭을 닫아 옆 탭의 다른 사이트 띠가 보여도 칸에 커서를 자동으로 두지 않는다', async () => {
+  app = await launch({ hidden: false });
+  const evilBase = server.base.replace('127.0.0.1', 'localhost');
+  const intranetHost = new URL(server.base).host;
+  await go(`${evilBase}/auth-opener`);
+  await waitFor(async () => { const b = await authBand(); return b.visible && b.host === intranetHost ? b : undefined; }, '전제: 팝업 탭에 사내 띠');
+  await waitFor(() => ui<boolean>(`document.activeElement?.id === 'auth-user'`), '전제: 아이디 칸에 커서');
+  await ui(`(() => { document.querySelector('#auth-user').value = 'hr-user'; document.querySelector('#auth-password').focus(); document.querySelector('#auth-password').value = 'pw-7f'; })()`);
+  await waitFor(async () => server.hits.includes('GET /auth/img?n=opener'), '전제: 나쁜 페이지도 자기 사이트 인증을 기다린다');
+  await waitFor(async () => { const b = await authBand(); return b.visible && b.host !== intranetHost ? b : undefined; }, '전제: 팝업이 닫혀 옆 탭의 다른 사이트 띠가 보임', 10_000);
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect(await ui<string>(`document.activeElement?.id ?? ''`)).not.toMatch(/^auth-(user|password)$/);
+  expect((await shown(app)).focusedUi).toBe(true);
+});
+
+test('표 13: 띠에 치는 중에 에이전트가 승인을 요청해도 따라 보기로 화면이 넘어가지 않는다', async () => {
+  await evilBand('wait', { keepFollow: true });
+  const agent = await agentPage();
+  await agent.goto(`${server.base}/form`);
+  await waitFor(async () => (await shown(app)).view === 'human' ? true : undefined, '띠가 있어 페이지 이동으로는 옮기지 않음');
+  await agent.evaluate(() => setTimeout(() => (document.querySelector('#submit') as HTMLButtonElement).click(), 0));
+  await waitFor(async () => { const l = await approvals(app); return l.length ? l : undefined; }, '전제: 승인 요청이 생겼다');
+  await stillTyping();
+});
+
+test('표 13: 띠에 치는 중에 이전 문서가 alert을 띄워도 포커스가 띠에 남는다', async () => {
+  await evilBand('alert');
+  await waitFor(async () => server.hits.includes('GET /evil-alert-open'), '전제: 이전 문서가 alert을 불렀다');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  await stillTyping();
 });
