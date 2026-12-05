@@ -184,25 +184,39 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     const band = permission && auth ? (permission.id < auth.id ? { permission } : { auth }) : { ...(permission ? { permission } : {}), ...(auth ? { auth } : {}) };
     return { ...tabs.state(), viewing: null, zoom: active ? zoomPercent(factorOf(active)) : 100, ...band };
   };
-  const sendToolbar = () => { if (!win.isDestroyed()) win.webContents.send('human:state', toolbarState()); };
+  /** 툴바 상태를 보낸다. 인증 띠가 보이고 사라지는 것에 맞춰 키보드 포커스도 옮긴다(탭 전환·세션 보기 포함, 자체 검토 2회차) */
+  const sendToolbar = () => {
+    if (win.isDestroyed()) return;
+    const state = toolbarState();
+    moveAuthFocus(state.auth?.id);
+    win.webContents.send('human:state', state);
+  };
   /**
-   * 인증 띠의 키보드(작업 20261204-http-auth A1, 자체 검토 1회차): 띠가 새로 뜨면 사람 창 UI로 포커스를 옮겨 아이디·비밀번호가
-   * 페이지로 가지 않게 하고, 답해서 띠가 사라지면 보이는 탭으로 돌려준다. 키 이벤트 안에서 바로 옮기면 먹히지 않아 미룬다(ADR-0009 3-1)
+   * 인증 띠의 키보드(작업 20261204-http-auth A1): 띠가 새로 보이면 사람 창 UI로 포커스를 옮겨 아이디·비밀번호가 페이지로 가지 않게 하고,
+   * 답해서 띠가 사라지면 보이는 내 탭으로 돌려준다. 세션을 보는 중에는 옮기지 않는다(에이전트 페이지로 가지 않게).
+   * webContents.focus()는 창까지 앞으로 끌어오므로, 창이 앞에 없으면 미뤘다가 사람이 돌아오면 한다(restoreFocus와 같다, 자체 검토 2회차).
+   * 키 이벤트 안에서 바로 옮기면 먹히지 않아 한 틱 미룬다(ADR-0009 3-1)
    */
   let focusedAuthId: number | undefined;
+  let authFocusPending: Electron.WebContents | undefined;
+  const focusNow = (target: Electron.WebContents) => {
+    humanFocus = target;
+    if (!win.isFocused()) { authFocusPending = target; return; }
+    authFocusPending = undefined;
+    setImmediate(() => {
+      if (win.isDestroyed() || target.isDestroyed()) return;
+      target.focus();
+      focusedContentsId = target.id;
+    });
+  };
   const moveAuthFocus = (authId: number | undefined) => {
     if (authId === focusedAuthId) return;
     const had = focusedAuthId !== undefined;
     focusedAuthId = authId;
-    if (authId !== undefined) {
-      humanFocus = win.webContents;
-      setImmediate(() => { if (!win.isDestroyed()) win.webContents.focus(); });
-    } else if (had) {
-      const tab = currentShownView()?.webContents;
-      if (!tab) return;
-      humanFocus = tab;
-      setImmediate(() => { if (!tab.isDestroyed()) tab.focus(); });
-    }
+    if (viewing !== null) { authFocusPending = undefined; return; }
+    if (authId !== undefined) return focusNow(win.webContents);
+    const tab = had ? tabs.shownView()?.webContents : undefined;
+    if (tab) focusNow(tab);
   };
 
   /**
@@ -289,7 +303,11 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
   };
   /** 보이는 탭이 바뀌었는데 포커스가 이제 화면에 없는 탭에 남아 있으면 돌려준다(에이전트의 activateTarget 등) */
   const checkFocusAfterLayout = () => { if (needsRestore()) restoreFocus(); };
-  win.on('focus', () => { if (restorePending) restoreFocus(); });
+  win.on('focus', () => {
+    if (restorePending) restoreFocus();
+    const pending = authFocusPending;
+    if (pending && viewing === null) focusNow(pending);
+  });
   win.webContents.on('focus', () => {
     focusedContentsId = win.webContents.id;
     humanFocus = win.webContents;
@@ -780,9 +798,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     permissionChanged: () => {
       // 전체 화면인 탭이 권한을 물으면 띠가 덮여 답할 수 없다. 나가서 띠를 보인다(자체 검토 1회차)
       if (pageFullscreen && (events.permissionPrompt?.(pageFullscreen.id) || events.authPrompt?.(pageFullscreen.id))) exitPage(pageFullscreen);
-      const state = toolbarState();
-      moveAuthFocus(state.auth?.id);
-      if (!win.isDestroyed()) win.webContents.send('human:state', state);
+      sendToolbar();
     },
     tabFocused,
     sessionRightClick,

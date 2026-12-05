@@ -121,6 +121,17 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
         if (url.pathname === '/auth/img') { res.setHeader('content-type', 'image/png'); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64')); }
         return res.end(html('Authed', `welcome ${AUTH_USER}`));
       }
+      // 본문 이동이면 다운로드(이동이 끝나지 않음), iframe이면 인증 요구(자체 검토 2회차: 끝나지 않은 본문 이동 기록이 남는 길)
+      case '/dl-or-auth':
+        if (req.headers['sec-fetch-dest'] === 'document') {
+          res.setHeader('content-type', 'application/octet-stream');
+          res.setHeader('content-disposition', 'attachment; filename="dl.bin"');
+          return res.end(Buffer.alloc(10, 1));
+        }
+        hits.push(`AUTH-IFRAME ${req.headers['sec-fetch-dest'] ?? ''}`);
+        res.statusCode = 401;
+        res.setHeader('www-authenticate', 'Basic realm="test-realm"');
+        return res.end(html('Unauthorized', 'need login'));
       // 인증 없는 페이지 안에 같은 origin(127.0.0.1)과 다른 origin(localhost)의 인증 이미지. which=same|other
       case '/auth-sub': {
         const port = (req.headers.host ?? '').split(':')[1];

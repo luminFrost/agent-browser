@@ -275,3 +275,108 @@ test('A1: 페이지에 포커스가 있을 때 띠가 뜨면 아이디 칸으로
   await waitFor(async () => { const s = await shown(app); return !s.focusedUi && s.focusedContentsId === tabContents ? s : undefined; }, '포커스가 탭으로 돌아옴');
   expect(authHits()).toEqual([]);
 });
+
+// 자체 검토 2회차(사람 결정 2026-12-05 "추천대로")
+test('앱 창이 앞에 없을 때 띠가 떠도 포커스를 옮기지 않는다(다른 앱의 입력을 빼앗지 않는다)', async () => {
+  app = await launch(); // 시험 기본: 창을 띄우지 않아 앞에 없다
+  await go(`${server.base}/a`);
+  const tab = await waitFor(async () => (await targets(app)).find((t) => t.url === `${server.base}/a`), '탭');
+  await waitFor(() => page<boolean>(tab.targetId, `document.readyState === 'complete'`), '다 열림');
+  const before = await shown(app);
+  expect(before.windowFocused).toBe(false); // 전제: 창이 앞에 없다
+  await page(tab.targetId, `void (new Image().src = '/auth/img')`);
+  await authShown('띠');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  const after = await shown(app);
+  expect(after.windowFocused).toBe(false);
+  expect(after.focusedContentsId).toBe(before.focusedContentsId); // 포커스를 건드리지 않았다
+  await cancel();
+});
+
+test('주소창에 주소를 치고 Enter를 눌러 인증 페이지로 가면 띠의 아이디 칸에 커서가 온다', async () => {
+  app = await launch({ hidden: false });
+  await humanUi(app);
+  // 사람이 주소창을 눌러 주소를 치고 Enter를 누른 것과 같다(포커스는 주소창에 있다)
+  await ui(`(() => { const i = document.querySelector('#address'); i.focus(); i.value = ${JSON.stringify(`${server.base}/auth`)}; i.form.requestSubmit(); })()`);
+  await authShown('띠');
+  await waitFor(() => ui<boolean>(`document.activeElement?.id === 'auth-user'`), '아이디 칸에 커서');
+  expect((await shown(app)).focusedUi).toBe(true);
+  await cancel();
+});
+
+test('띠가 기다리는 뒤쪽 탭으로 옮겨 가면 그때 아이디 칸으로 포커스가 온다', async () => {
+  app = await launch({ hidden: false });
+  await go(`${server.base}/a`);
+  const a = await waitFor(async () => (await targets(app)).find((t) => t.url === `${server.base}/a`), '탭 A');
+  await ui(`document.querySelector('#new-tab').click()`);
+  await go(`${server.base}/b`);
+  const b = await waitFor(async () => (await targets(app)).find((t) => t.url === `${server.base}/b`), '탭 B');
+  await waitFor(() => page<boolean>(b.targetId, `document.readyState === 'complete'`), 'B 다 열림');
+  // 탭 A로 돌아가 페이지에 포커스를 둔다
+  await ui(`document.querySelectorAll('#tabs .tab')[0].click()`);
+  await app.request({ type: 'humanKey', key: 'Shift', target: 'tab' }, 'done');
+  await waitFor(async () => !(await shown(app)).focusedUi, '전제: 페이지에 포커스');
+  // 보이지 않는 탭 B가 인증을 요구한다: 지금은 띠가 보이지 않는다
+  await page(b.targetId, `void (new Image().src = '/auth/img')`);
+  await waitFor(async () => server.hits.includes('GET /auth/img'), '전제: 인증 요청이 왔다');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect((await authBand()).visible).toBe(false);
+  expect((await shown(app)).focusedUi).toBe(false);
+  // 스크립트로 탭을 눌러 OS 포커스는 그대로 둔 채 B로 옮긴다
+  await ui(`document.querySelectorAll('#tabs .tab')[1].click()`);
+  await authShown('B의 띠');
+  await waitFor(async () => (await shown(app)).focusedUi, 'UI로 포커스');
+  await waitFor(() => ui<boolean>(`document.activeElement?.id === 'auth-user'`), '아이디 칸에 커서');
+  // 답하면(취소) 포커스는 지금 보이는 탭 B로 돌아온다(자체 검토 2회차: 탭을 옮겨 본 띠도 돌려준다)
+  await cancel();
+  await waitFor(async () => { const st = await shown(app); return !st.focusedUi && st.focusedContentsId !== undefined && st.focusedSession === null ? st : undefined; }, '포커스가 탭으로 돌아옴');
+  void a;
+});
+
+test('띠가 떠 있는 동안 세션 보기로 바꾸면 포커스가 에이전트 페이지로 가지 않는다', async () => {
+  app = await launch({ hidden: false });
+  const s = await createSession(app);
+  const browser = await chromium.connectOverCDP(s.browserUrl);
+  opened.push(browser);
+  const agent = browser.contexts()[0].pages()[0];
+  await agent.goto(`${server.base}/a`);
+  await go(`${server.base}/auth`);
+  await authShown('띠');
+  await waitFor(async () => (await shown(app)).focusedUi, '전제: UI로 포커스');
+  await waitFor(() => ui<boolean>(`!!document.querySelector('#sessions button.view')`), '세션 줄');
+  await ui(`document.querySelector('#sessions button.view').click()`);
+  await waitFor(async () => (await shown(app)).view === 'session', '세션 보기');
+  expect((await shown(app)).focusedSession).toBeNull(); // 전제: 보기로 바꾼 직후에는 에이전트 페이지에 포커스가 없다
+  // 보는 세션의 탭 상태가 바뀌어 툴바가 다시 그려진다(이동 없이 제목만: 이동하면 보이는 세션 탭이 원래 포커스를 가져간다)
+  await agent.evaluate(() => { document.title = '제목만 바뀜'; });
+  await waitFor(() => ui<boolean>(`[...document.querySelectorAll('#tabs .tab')].some((t) => t.dataset.title === '제목만 바뀜')`), '툴바가 다시 그려짐');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect((await shown(app)).focusedSession).toBeNull();
+});
+
+test('한글 조합 중의 Esc는 로그인을 취소하지 않는다', async () => {
+  app = await launch();
+  await go(`${server.base}/auth`);
+  await authShown('띠');
+  await ui(`document.querySelector('#auth-user').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }))`);
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect((await authBand()).visible).toBe(true);
+  await cancel();
+});
+
+test('표 4: 끝나지 않은 본문 이동(다운로드)의 주소와 같은 다른 origin iframe도 묻지 않는다', async () => {
+  app = await launch({ downloadsDir: tempDir() });
+  await go(`${server.base}/a`);
+  const tab = await waitFor(async () => (await targets(app)).find((t) => t.url === `${server.base}/a`), '탭');
+  await waitFor(() => page<boolean>(tab.targetId, `document.readyState === 'complete'`), '다 열림');
+  const port = new URL(server.base).port;
+  const other = `http://localhost:${port}/dl-or-auth`;
+  await page(tab.targetId, `location.href = ${JSON.stringify(other)}`); // 다운로드라 본문은 그대로 남는다
+  await waitFor(async () => server.hits.includes('GET /dl-or-auth'), '전제: 본문 이동 요청이 갔다');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect((await targets(app)).some((t) => t.targetId === tab.targetId && t.url === `${server.base}/a`)).toBe(true); // 전제: 본문 이동이 끝나지 않았다
+  await page(tab.targetId, `(() => { const f = document.createElement('iframe'); f.src = ${JSON.stringify(other)}; document.body.append(f); })()`);
+  await waitFor(async () => server.hits.some((h) => h.startsWith('AUTH-IFRAME')), '전제: iframe 요청이 인증을 요구했다');
+  await new Promise((r) => setTimeout(r, NO_BAND_WAIT_MS));
+  expect((await authBand()).visible).toBe(false);
+});

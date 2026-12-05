@@ -53,8 +53,12 @@ const nextBandId = () => ++bandSeq;
 const permissionPrompts = new PermissionPrompts(permissionMemory, () => human?.permissionChanged(), nextBandId);
 /** 사내 인증: 내 탭에서 기다리는 아이디·비밀번호 묻기(작업 20261204-http-auth) */
 const authPrompts = new AuthPrompts(() => human?.permissionChanged(), nextBandId);
-/** 시험용(묶은 앱은 읽지 않는다): 공유 저장소의 프록시. 루프백도 프록시를 거치게 한다(A8) */
+/** 시험용(묶은 앱은 읽지 않는다): 프록시. 첫 요청부터 거치게 앱이 준비되기 전에 스위치로 넣고, 루프백도 거치게 한다(A8) */
 const testProxy = app.isPackaged ? undefined : process.env.AGENT_BROWSER_TEST_PROXY;
+if (testProxy) {
+  app.commandLine.appendSwitch('proxy-server', testProxy);
+  app.commandLine.appendSwitch('proxy-bypass-list', '<-loopback>');
+}
 
 const send = (m: BrowserReply, rid?: number) => process.send?.({ ...m, rid });
 let human: HumanWindow | undefined;
@@ -670,7 +674,6 @@ app.whenReady().then(() => {
   });
   // 사내 인증(작업 20261204-http-auth): 내 탭만 아이디·비밀번호를 띠로 묻고, 에이전트 탭은 거부
   installAuthGate(authPrompts, { isHuman: (contentsId) => human?.tabs.webContentsIds.includes(contentsId) ?? false });
-  if (testProxy) void shared.setProxy({ proxyRules: testProxy, proxyBypassRules: '<-loopback>' });
   installFormGate(shared, sessionOfContents, approvals);
   const downloadsDir = process.argv.find((a) => a.startsWith(DOWNLOADS_FLAG))?.slice(DOWNLOADS_FLAG.length) ?? app.getPath('downloads');
   installDownloadGate(shared, {

@@ -25,6 +25,8 @@ export function installAuthGate(prompts: AuthPrompts, options: AuthGateOptions):
     });
     wc.on('did-redirect-navigation', (d) => { if (d.isMainFrame) mainNav.set(id, noHash(d.url)); });
     wc.on('did-navigate', () => mainNav.delete(id));
+    // 다운로드·204처럼 끝까지 가지 않은 본문 이동도 기록을 지운다(같은 주소의 iframe이 본문 이동으로 보이지 않게, 자체 검토 2회차)
+    wc.on('did-stop-loading', () => mainNav.delete(id));
     wc.on('did-fail-load', (_ev, _code, _desc, _url, isMainFrame) => { if (isMainFrame) mainNav.delete(id); });
     wc.once('destroyed', () => { mainNav.delete(id); prompts.cancelTab(id); });
   });

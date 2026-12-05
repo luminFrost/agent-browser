@@ -141,7 +141,8 @@ interface Window {
     authPassword.value = '';
   });
   authEl.querySelector('.cancel')?.addEventListener('click', cancelAuth);
-  authEl.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelAuth(); } });
+  // 한글 조합 취소의 Esc는 로그인을 취소하지 않는다(주소창과 같다, 자체 검토 2회차)
+  authEl.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); cancelAuth(); } });
 
   api.onState((s) => {
     showPermission(s.permission);
