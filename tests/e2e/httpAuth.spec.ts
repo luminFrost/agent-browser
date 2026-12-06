@@ -282,7 +282,7 @@ test('A1: 페이지에 포커스가 있을 때 띠가 뜨면 아이디 칸으로
 
 // 자체 검토 2회차(사람 결정 2026-12-05 "추천대로")
 test('앱 창이 앞에 없을 때 띠가 떠도 포커스를 옮기지 않는다(다른 앱의 입력을 빼앗지 않는다)', async () => {
-  app = await launch(); // 시험 기본: 창을 띄우지 않아 앞에 없다
+  app = await launch({ hidden: true }); // 창을 띄우지 않아 앞에 없다. CI(Linux)는 AB_TEST_SHOW로 창을 띄우므로 이 시험은 직접 숨긴다
   await go(`${server.base}/a`);
   const tab = await waitFor(async () => (await targets(app)).find((t) => t.url === `${server.base}/a`), '탭');
   await waitFor(() => page<boolean>(tab.targetId, `document.readyState === 'complete'`), '다 열림');
