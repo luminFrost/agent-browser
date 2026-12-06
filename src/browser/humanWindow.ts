@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { isHumanUiUrl } from './humanUiGuard';
 import { join } from 'node:path';
 import { TabStrip } from './tabStrip';
+import { followMoveKey } from './followMove';
 import { SHARED_PARTITION } from '../shared/constants';
 import type { FindView, HumanCommand, HumanToolbarState, SessionView } from '../shared/tabState';
 import type { ApprovalView } from '../shared/approval';
@@ -589,10 +590,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
    */
   let follow = followStore.initial;
   const lastMove = new Map<string, string>();
-  const moveOf = (strip: TabStrip) => {
-    const s = strip.state();
-    return `${s.activeId}|${s.tabs.find((t) => t.id === s.activeId)?.url ?? ''}`;
-  };
+  const moveOf = (strip: TabStrip) => followMoveKey(strip.state());
   const sendSessions = () => { if (!win.isDestroyed()) win.webContents.send('human:sessions', { sessions: lastSessions, viewing, follow }); };
   const setFollow = (on: boolean) => {
     if (follow === on) return;

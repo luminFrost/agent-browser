@@ -2,10 +2,26 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
-  failureReason, openRecordingFile, quitAction, recordingFileName, recordingNotice, RecordingController, SystemEnding, type RecorderEvents, type RecordingShown,
+  failureReason, openRecordingFile, quitAction, recordingFileName, recordingNotice, RecordingController as Controller, SystemEnding,
+  type RecorderEvents, type RecordingDeps, type RecordingShown,
 } from './recording';
+
+// 녹화 중인 채로 끝나는 시험이 있다(다시 시작·시작 상한 등). 그대로 두면 연 파일을 GC가 닫아 Vitest가 처리되지 않은 오류로
+// 잡고 `npm test`가 실패로 끝난다(작업 20261206-test-stabilize T1). 시험마다 만든 녹화를 녹화기의 끝 알림으로 마저 끝낸다
+const liveControllers: Controller[] = [];
+const liveRecorders: { events: RecorderEvents }[] = [];
+class RecordingController extends Controller {
+  constructor(deps: RecordingDeps) {
+    super(deps);
+    liveControllers.push(this);
+  }
+}
+afterEach(async () => {
+  for (const r of liveRecorders.splice(0)) r.events.done();
+  await Promise.all(liveControllers.splice(0).map((c) => c.whenIdle()));
+});
 
 const AT = new Date(2026, 11, 1, 9, 5, 3); // 지역 시각 2026-12-01 09:05:03
 const NAME = 'Agent Browser 녹화 2026-12-01 09.05.03.mp4';
@@ -98,6 +114,7 @@ function fakeDeps(dir: string) {
     startRecorder: (target: number, events: RecorderEvents) => {
       const r = { target, events, stops: 0, cancels: 0 };
       recorders.push(r);
+      liveRecorders.push(r);
       return { stop: () => { r.stops++; }, cancel: () => { r.cancels++; } };
     },
     show: (s: RecordingShown | null) => { shown.push(s); },

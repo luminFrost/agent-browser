@@ -147,8 +147,24 @@ test('C5: 다운로드 폴더가 아직 없으면 만들고 저장한다(파일 
   app = await launch({ hidden: false, downloadsDir: missing });
   await go('/color?c=ff0000');
   await menu('capture');
-  const name = await waitFor(async () => { try { return readdirSync(missing).find((f) => CAPTURE_NAME.test(f)); } catch { return undefined; } }, '없던 폴더에 저장');
-  expect(near(center(readPng(readFileSync(join(missing, name)))), RED)).toBe(true);
+  // 파일이 생기지 않으면 기다리는 동안 본 마지막 화면 알림을 오류에 남긴다(알림은 몇 초 뒤 사라진다.
+  // 작업 20261206-test-stabilize: 부하 중 70번에 1번, 원인 확정 못 함)
+  // 알림 읽기는 부하 중 느릴 수 있어 폴더 확인을 늦추지 않게 따로 돈다(자체 검토 지적)
+  let seenToast = '';
+  let watching = true;
+  const watcher = (async () => {
+    while (watching) {
+      seenToast = (await toast().catch(() => '')) || seenToast;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  })();
+  const name = await waitFor(async () => { try { return readdirSync(missing).find((f) => CAPTURE_NAME.test(f)); } catch { return undefined; } }, '없던 폴더에 저장')
+    .catch((e: Error) => { throw new Error(`${e.message} (본 알림: "${seenToast}")`); })
+    .finally(() => { watching = false; });
+  await watcher;
+  // 이름은 쓰기 전에 보인다. 다 써질 때까지 읽어 본다(nextCapture와 같이)
+  const png = await waitFor(async () => { try { return readPng(readFileSync(join(missing, name))); } catch { return undefined; } }, `${name} 다 써짐`);
+  expect(near(center(png), RED)).toBe(true);
   await waitFor(async () => (await toast()).includes(name), '저장 알림');
 });
 
