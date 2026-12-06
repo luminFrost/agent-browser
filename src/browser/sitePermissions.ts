@@ -100,12 +100,13 @@ interface Pending { id: number; contentsId: number; origin: string; host: string
  * 탭이 이동하거나 닫히면(cancel) 그 탭의 요청은 모두 거부로 끝나고 기억하지 않는다
  */
 export class PermissionPrompts {
-  private nextId = 1;
+  private ownId = 0;
   private pending: Pending[] = [];
-  constructor(private readonly memory: PermissionMemory, private readonly onChange: () => void) {}
+  /** nextId: 인증 띠와 순서를 견주게 번호를 함께 쓴다(작업 20261204-http-auth A6) */
+  constructor(private readonly memory: PermissionMemory, private readonly onChange: () => void, private readonly nextId: () => number = () => ++this.ownId) {}
 
   add(contentsId: number, origin: string, host: string, asks: AskKind[], resolve: (allow: boolean) => void): number {
-    const id = this.nextId++;
+    const id = this.nextId();
     this.pending.push({ id, contentsId, origin, host, asks, resolve });
     this.onChange();
     return id;

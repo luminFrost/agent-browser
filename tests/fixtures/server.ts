@@ -10,6 +10,15 @@ export interface TestServer {
 
 const html = (title: string, body: string) => `<!doctype html><title>${title}</title><body>${body}</body>`;
 
+/** 기본 인증 시험 계정(작업 20261204-http-auth). 시험 전용 값이다 */
+export const AUTH_USER = 'hr-user';
+export const AUTH_PASSWORD = 'pw-7f3k-only-in-tests';
+/** Authorization 헤더가 시험 계정이면 true, 없으면 undefined, 틀리면 false */
+const basicOk = (header: string | undefined): boolean | undefined => {
+  if (!header?.startsWith('Basic ')) return undefined;
+  return Buffer.from(header.slice(6), 'base64').toString() === `${AUTH_USER}:${AUTH_PASSWORD}`;
+};
+
 const readBody = (req: IncomingMessage) => new Promise<string>((ok) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => ok(b)); });
 
 /** 로컬 테스트 서버. 127.0.0.1의 빈 포트에 뜬다. */
@@ -99,6 +108,78 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
         res.setHeader('content-disposition', 'attachment; filename="data.bin"');
         return res.end(Buffer.alloc(200_000, 1));
       }
+      // 작업 20261204-http-auth: 기본 인증을 요구하는 페이지와 하위 요청. 받은 인증 결과를 hits에 남긴다("AUTH ok"/"AUTH bad")
+      case '/auth':
+      case '/auth/img': {
+        const ok = basicOk(req.headers.authorization);
+        if (ok !== undefined) hits.push(`AUTH ${ok ? 'ok' : 'bad'} ${url.pathname}`);
+        if (!ok) {
+          res.statusCode = 401;
+          res.setHeader('www-authenticate', 'Basic realm="test-realm"');
+          return res.end(html('Unauthorized', 'need login'));
+        }
+        if (url.pathname === '/auth/img') { res.setHeader('content-type', 'image/png'); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64')); }
+        return res.end(html('Authed', `welcome ${AUTH_USER}`));
+      }
+      // 본문 이동이면 다운로드(이동이 끝나지 않음), iframe이면 인증 요구(자체 검토 2회차: 끝나지 않은 본문 이동 기록이 남는 길)
+      case '/dl-or-auth':
+        if (req.headers['sec-fetch-dest'] === 'document') {
+          res.setHeader('content-type', 'application/octet-stream');
+          res.setHeader('content-disposition', 'attachment; filename="dl.bin"');
+          return res.end(Buffer.alloc(10, 1));
+        }
+        hits.push(`AUTH-IFRAME ${req.headers['sec-fetch-dest'] ?? ''}`);
+        res.statusCode = 401;
+        res.setHeader('www-authenticate', 'Basic realm="test-realm"');
+        return res.end(html('Unauthorized', 'need login'));
+      // 검증 4회차 표 12: 띠가 떠 있는 동안 남은 이전 문서가 이동을 멈춰 띠를 없앤다(then=again이면 곧이어 다시 인증 이동). 받은 키는 window.keys에
+      case '/auth-evil': {
+        // 검증 5회차 표 13: then=popup(띠가 뜬 뒤 새 탭을 띄움)·focus(계속 window.focus)·wait(아무것도 안 함). 포커스를 받으면 서버에 GET /evil-focused
+        const then = url.searchParams.get('then');
+        // 나쁜 페이지는 localhost로 열고 인증 이동은 127.0.0.1로 간다(다른 사이트)
+        const intranet = `http://127.0.0.1:${(req.headers.host ?? '').split(':')[1]}`;
+        const after = then === 'again' ? `window.stop(); setTimeout(() => { location = '${intranet}/auth?evil=2'; }, 100);`
+          : then === 'popup' ? "window.open('/b');"
+            : then === 'focus' ? "new Image().src = '/evil-focus-call'; setInterval(() => window.focus(), 100);"
+              : then === 'alert' ? "new Image().src = '/evil-alert-open'; setTimeout(() => { alert('evil'); new Image().src = '/evil-alert-closed'; }, 50);"
+              : then === 'stop' ? 'window.stop();' : '';
+        return res.end(html('Evil', `<script>
+          window.keys = ''; addEventListener('keydown', (e) => { window.keys += e.key; }, true);
+          addEventListener('focus', () => { new Image().src = '/evil-focused'; }); // 이동이 걸린 문서는 평가로 읽을 수 없어 서버에 알린다
+          setTimeout(() => { location = '${intranet}/auth?evil=1'; }, 200);
+          setTimeout(() => { ${after} }, ${Number(url.searchParams.get('ms') ?? '2500')});
+        </script>`));
+      }
+      // 검증 6회차 표 13: 나쁜 페이지(localhost)가 사내 인증 팝업(127.0.0.1)을 열고, 자기 사이트의 인증 요청도 기다리게 둔 뒤 팝업을 닫는다
+      case '/auth-opener': {
+        const intranet = `http://127.0.0.1:${(req.headers.host ?? '').split(':')[1]}`;
+        return res.end(html('Opener', `<script>
+          const a = window.open('${intranet}/auth?pop=1');
+          setTimeout(() => { new Image().src = '/auth/img?n=opener'; }, 300);
+          setTimeout(() => a && a.close(), ${Number(url.searchParams.get('ms') ?? '2500')});
+        </script>`));
+      }
+      // 인증 없는 페이지 안에 같은 origin(127.0.0.1)과 다른 origin(localhost)의 인증 이미지. which=same|other
+      case '/auth-sub': {
+        const port = (req.headers.host ?? '').split(':')[1];
+        const which = url.searchParams.get('which');
+        if (which === 'otherframe' || which === 'sameframe') {
+          const frame = which === 'otherframe' ? `http://localhost:${port}/auth` : '/auth';
+          return res.end(html('Auth sub', `<iframe id="f" src="${frame}"></iframe>`));
+        }
+        // 검증 3회차 M1: 같은 인증을 요구하는 이미지 셋이 함께 기다린다
+        if (which === 'many') return res.end(html('Auth sub', [1, 2, 3].map((n) => `<img src="/auth/img?n=${n}">`).join('')));
+        // 검증 3회차 M2: 시간 제한으로 끊기는 요청이 이어 오고, 끝에 끊기지 않는 요청 하나
+        if (which === 'abort') {
+          return res.end(html('Auth sub', `<script>
+            const go = (n) => fetch('/auth/img?n=' + n, { signal: AbortSignal.timeout(300) }).catch(() => {});
+            go('a1'); setTimeout(() => go('a2'), 500); setTimeout(() => go('a3'), 1000);
+            setTimeout(() => { const i = new Image(); i.src = '/auth/img?n=final'; document.body.append(i); }, 1500);
+          </script>`));
+        }
+        const src = which === 'other' ? `http://localhost:${port}/auth/img` : '/auth/img';
+        return res.end(html('Auth sub', `<img id="i" src="${src}">`));
+      }
       default: res.statusCode = 404; return res.end(html('404', 'not found'));
     }
   });
@@ -109,4 +190,29 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
     hits,
     close: () => new Promise((ok) => { server.closeAllConnections(); server.close(() => ok()); }),
   };
+}
+
+/**
+ * 인증을 요구하는 HTTP 프록시(작업 20261204-http-auth A8). Proxy-Authorization이 시험 계정이면 대상 주소로 넘기고, 아니면 407.
+ * 일반 GET만 다룬다(CONNECT 없음)
+ */
+export async function startAuthProxy(): Promise<{ url: string; hits: string[]; close(): Promise<void> }> {
+  const hits: string[] = [];
+  const server: Server = createServer((req, res) => {
+    const ok = basicOk(req.headers['proxy-authorization']);
+    hits.push(`${ok === undefined ? 'none' : ok ? 'ok' : 'bad'} ${req.url}`);
+    if (!ok) {
+      res.statusCode = 407;
+      res.setHeader('proxy-authenticate', 'Basic realm="proxy-realm"');
+      return res.end('proxy auth required');
+    }
+    fetch(req.url ?? '').then(async (r) => {
+      res.statusCode = r.status;
+      r.headers.forEach((v, k) => { if (k !== 'content-encoding' && k !== 'transfer-encoding' && k !== 'content-length') res.setHeader(k, v); });
+      res.end(Buffer.from(await r.arrayBuffer()));
+    }, () => { res.statusCode = 502; res.end('bad gateway'); });
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  const { port } = server.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${port}`, hits, close: () => new Promise((ok) => { server.closeAllConnections(); server.close(() => ok()); }) };
 }

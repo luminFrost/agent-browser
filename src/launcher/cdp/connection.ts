@@ -5,6 +5,7 @@ import type { Router } from './router';
 import type { SessionScope } from './scope';
 import { blockedError, type ClientRequest } from './types';
 import { isAgentNavigable } from '../../shared/url';
+import { redactCredentials } from './redact';
 
 /** 에이전트 입력 알림 번호(모든 연결에서 겹치지 않게) */
 let nextInputId = 1;
@@ -60,7 +61,10 @@ export class Connection {
   sendToClient(m: CdpMessage): void {
     if (this.closed) return;
     const out = this.pinnedSession && m.sessionId === this.pinnedSession ? { ...m, sessionId: undefined } : m;
-    this.ws.send(JSON.stringify(out));
+    // 인증 헤더 값은 가린다(작업 20261204-http-auth 표 10): 에이전트에게 가는 모든 메시지가 여기를 지난다
+    const text = JSON.stringify(out);
+    const safe = redactCredentials(out, text);
+    this.ws.send(safe === out ? text : JSON.stringify(safe));
   }
 
   /** 라우터가 이 연결 몫이라고 정한 이벤트 */
