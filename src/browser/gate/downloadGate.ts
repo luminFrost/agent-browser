@@ -59,7 +59,12 @@ export function installDownloadGate(session: Session, owners: DownloadOwners, qu
     done.then((state) => { if (state !== 'completed') gone.abort(); });
     item.on('updated', (_e, state) => { if (state === 'interrupted') gone.abort(); });
     const decision = queue.ask({ sessionId, ...approvalOrigin(item.getURL(), item.getInitiatorOrigin()), kind: 'download', detail: name }, contentsId as number, gone.signal);
-    decision.then((allowed) => { if (!allowed && ['progressing', 'interrupted'].includes(item.getState())) item.cancel(); }); // 끊긴 것도 취소해 done이 오게(격리 파일을 지운다)
+    // 거부되면 받는 중이거나 끊긴 다운로드를 취소해 done이 오게 한다(격리 파일을 지운다). 다운로드 이벤트를 처리하는 도중에
+    // 같은 다운로드를 건드리면 브라우저 내부 검사(observer_list 재진입)가 실패하므로 다음 차례로 미루고, 이미 사라졌으면 건드리지 않는다
+    decision.then((allowed) => {
+      if (allowed) return;
+      setImmediate(() => { try { if (['progressing', 'interrupted'].includes(item.getState())) item.cancel(); } catch { /* 이미 사라진 다운로드 */ } });
+    });
     Promise.all([decision, done]).then(([allowed, state]) => {
       try {
         if (allowed && state === 'completed') {
