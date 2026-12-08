@@ -102,6 +102,16 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
       }
       case '/objform': return res.end(html('Object form', '<object name="o" data="about:blank" type="text/html"></object><form method="post" action="/submit" target="o"><input name="a" value="1"><button id="submit">go</button></form>'));
       case '/popupdownload': return res.end(html('Popup download', '<button id="go" onclick="const w = window.open(\'/file\'); setTimeout(() => w && w.close(), 50)">dl</button>'));
+      case '/datadl': {
+        // data: 주소 다운로드(출처가 주소에 없다. 작업 20261208-approval-group 검증 1회차)
+        const name = JSON.stringify(url.searchParams.get('name') ?? 'report.csv');
+        return res.end(html('Data download', `<button id="go" onclick="const a = document.createElement('a'); a.href = 'data:text/csv,x'; a.download = ${name.replace(/"/g, '&quot;')}; document.body.append(a); a.click()">dl</button>`));
+      }
+      case '/framed': {
+        // 다른 출처의 페이지를 iframe으로 품는다(광고 iframe처럼)
+        const src = url.searchParams.get('src') ?? 'about:blank';
+        return res.end(html('Framed', `<iframe id="f" src="${src.replace(/"/g, '&quot;')}"></iframe>`));
+      }
       case '/blobdl': {
         // 페이지가 스스로 만든 파일을 내려받는다(blob: 주소. 작업 20261208-approval-group)
         const name = JSON.stringify(url.searchParams.get('name') ?? 'report.csv');

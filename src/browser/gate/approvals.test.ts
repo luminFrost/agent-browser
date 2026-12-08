@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApprovalQueue, approvalNotice, approvalOrigin, approvalTimeoutMs, DEFAULT_APPROVAL_TIMEOUT_MS } from './approvals';
+import { ApprovalQueue, approvalNotice, approvalOrigin, approvalTimeoutMs, DEFAULT_APPROVAL_TIMEOUT_MS, UNKNOWN_HOST } from './approvals';
 import type { ApprovalView } from '../../shared/approval';
 
 const req = { sessionId: 's1', scheme: 'https:', host: 'example.test:443', kind: 'form' as const };
@@ -182,20 +182,28 @@ describe('같은 승인 요청 묶기 (작업 20261208-approval-group)', () => {
   });
 });
 
-describe('승인 카드의 출처 (작업 20261208-approval-group, 자체 검토 2회차 지적)', () => {
+describe('승인 카드의 출처 (작업 20261208-approval-group, 자체 검토 2회차·검증 1회차 지적)', () => {
   it('보통 주소는 그 주소의 프로토콜·호스트', () => {
-    expect(approvalOrigin('https://a.test:8443/x', 'https://page.test/')).toEqual({ scheme: 'https:', host: 'a.test:8443' });
+    expect(approvalOrigin('https://a.test:8443/x', 'https://page.test')).toEqual({ scheme: 'https:', host: 'a.test:8443' });
   });
-  it('blob:·filesystem: 주소는 안에 든 출처(페이지가 만든 파일이라 호스트가 비지 않게)', () => {
-    expect(approvalOrigin('blob:https://a.test/0f3c', 'https://other.test/')).toEqual({ scheme: 'https:', host: 'a.test' });
-    expect(approvalOrigin('blob:http://evil.test:81/9a', 'https://other.test/')).toEqual({ scheme: 'http:', host: 'evil.test:81' });
-    expect(approvalOrigin('filesystem:https://a.test/temporary/f.txt', 'https://other.test/')).toEqual({ scheme: 'https:', host: 'a.test' });
+  it('blob:·filesystem: 주소는 안에 든 출처(그 파일을 만든 출처)', () => {
+    expect(approvalOrigin('blob:https://a.test/0f3c', 'https://other.test')).toEqual({ scheme: 'https:', host: 'a.test' });
+    expect(approvalOrigin('blob:http://evil.test:81/9a', 'https://other.test')).toEqual({ scheme: 'http:', host: 'evil.test:81' });
+    expect(approvalOrigin('filesystem:https://a.test/temporary/f.txt', 'https://other.test')).toEqual({ scheme: 'https:', host: 'a.test' });
   });
-  it('data: 주소처럼 출처가 없으면 그 요청을 낸 페이지의 출처', () => {
-    expect(approvalOrigin('data:text/csv,a', 'https://a.test/p')).toEqual({ scheme: 'https:', host: 'a.test' });
-    expect(approvalOrigin('data:text/csv,a', 'http://b.test:82/p')).toEqual({ scheme: 'http:', host: 'b.test:82' });
+  it('data: 주소처럼 출처가 없으면 다운로드를 시작한 출처(탭의 최상위 페이지가 아니라 시작한 프레임)', () => {
+    expect(approvalOrigin('data:text/csv,a', 'https://evil.test')).toEqual({ scheme: 'https:', host: 'evil.test' });
+    expect(approvalOrigin('data:text/csv,a', 'http://b.test:82')).toEqual({ scheme: 'http:', host: 'b.test:82' });
   });
-  it('페이지 출처도 없으면 원래 주소의 프로토콜을 쓰고 호스트는 "알 수 없음"(다른 사이트와 섞일 빈 호스트를 쓰지 않는다)', () => {
-    expect(approvalOrigin('data:text/csv,a', 'about:blank')).toEqual({ scheme: 'data:', host: '(알 수 없음)' });
+  it('시작한 출처도 없거나 불투명(null)하면 호스트를 "알 수 없음"으로 둔다', () => {
+    expect(approvalOrigin('data:text/csv,a', 'null')).toEqual({ scheme: 'data:', host: UNKNOWN_HOST });
+    expect(approvalOrigin('data:text/csv,a', '')).toEqual({ scheme: 'data:', host: UNKNOWN_HOST });
+  });
+  it('출처를 모르는 요청끼리는 묶지 않는다(서로 다른 사이트일 수 있다)', () => {
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
+    const unknown = { sessionId: 's1', scheme: 'data:', host: UNKNOWN_HOST, kind: 'download' as const, detail: 'report.csv' };
+    void q.ask(unknown, 7);
+    void q.ask(unknown, 7);
+    expect(q.views().map((v) => v.count)).toEqual([1, 1]);
   });
 });

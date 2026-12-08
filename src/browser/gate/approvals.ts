@@ -11,18 +11,22 @@ export function approvalTimeoutMs(env: Record<string, string | undefined>): numb
 
 const KIND_LABEL = { form: '폼 제출', download: '다운로드' } as const;
 
+/** 출처를 알 수 없을 때 카드에 보이는 호스트. 이런 요청끼리는 묶지 않는다(서로 다른 사이트일 수 있다) */
+export const UNKNOWN_HOST = '(알 수 없음)';
+
 /**
- * 승인 카드에 보일 출처(프로토콜·호스트). blob:·filesystem:은 안에 든 출처, data:처럼 출처가 없으면 요청을 낸 페이지의 출처.
- * 그것도 없으면 호스트를 "(알 수 없음)"으로 둔다: 빈 호스트끼리 다른 사이트가 한 카드로 묶이지 않게(자체 검토 2회차 지적)
+ * 승인 카드에 보일 출처(프로토콜·호스트). blob:·filesystem:은 안에 든 출처(그 파일을 만든 출처).
+ * data:처럼 주소에 출처가 없으면 그 요청을 시작한 출처(다운로드의 `getInitiatorOrigin()`: 탭의 최상위 페이지가 아니라 시작한 프레임).
+ * 그것도 없거나 불투명(null)하면 UNKNOWN_HOST(자체 검토 2회차·검증 1회차 지적)
  */
-export function approvalOrigin(url: string, pageUrl: string): { scheme: string; host: string } {
+export function approvalOrigin(url: string, initiatorOrigin: string): { scheme: string; host: string } {
   const parse = (u: string) => { try { return new URL(u); } catch { return undefined; } };
   let p = parse(url);
   if (p && (p.protocol === 'blob:' || p.protocol === 'filesystem:')) p = parse(url.slice(p.protocol.length));
   if (p?.host) return { scheme: p.protocol, host: p.host };
-  const page = parse(pageUrl);
-  if (page?.host) return { scheme: page.protocol, host: page.host };
-  return { scheme: p?.protocol ?? parse(url)?.protocol ?? '', host: '(알 수 없음)' };
+  const initiator = parse(initiatorOrigin);
+  if (initiator?.host) return { scheme: initiator.protocol, host: initiator.host };
+  return { scheme: p?.protocol ?? parse(url)?.protocol ?? '', host: UNKNOWN_HOST };
 }
 
 /** 카드·알림에 보이는 호스트: 암호화하지 않는 http면 http://를 붙여 https 카드와 구별한다(사람 창 렌더러도 같은 규칙) */
@@ -39,8 +43,8 @@ export function approvalNotice(view: ApprovalView, label: string | undefined): {
 /** 요청 하나(카드에 묶이기 전) */
 type Request = Omit<ApprovalView, 'ids' | 'count'>;
 
-/** 같은 카드로 묶는 열쇠: 세션·프로토콜·호스트(포트 포함)·종류·상세(다운로드 파일 이름) */
-const groupKey = (r: Request) => JSON.stringify([r.sessionId, r.scheme, r.host, r.kind, r.detail ?? null]);
+/** 같은 카드로 묶는 열쇠: 세션·프로토콜·호스트(포트 포함)·종류·상세(다운로드 파일 이름). 출처를 모르면 요청마다 따로 */
+const groupKey = (r: Request) => JSON.stringify([r.sessionId, r.scheme, r.host, r.kind, r.detail ?? null, r.host === UNKNOWN_HOST ? r.id : null]);
 
 interface Pending {
   view: Request;

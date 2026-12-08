@@ -572,13 +572,16 @@ interface Window {
       const b = document.createElement('button');
       b.className = cls;
       b.textContent = label;
-      // 누르기 시작한 순간 보인 요청들을 잡아 둔다. 떼기 전에 요청이 끼어 글자가 바뀌어도 답은 그 요청들에만 간다
+      // 마우스로 누르기 시작한 순간 보인 요청들을 잡아 둔다. 떼기 전에 요청이 끼어 글자가 바뀌어도 답은 그 요청들에만 간다
       b.addEventListener('pointerdown', () => { st.pressed = [...st.view.ids]; });
-      b.addEventListener('click', () => {
-        const ids = st.pressed ?? [...st.view.ids]; // 키보드로 누르면 지금 보이는 요청들
+      b.addEventListener('pointercancel', () => { st.pressed = undefined; });
+      b.addEventListener('click', (e) => {
+        // 키보드(Enter·Space, detail 0)는 지금 보이는 요청들. 앞서 끌어 나가 취소된 마우스 누름의 옛 목록은 쓰지 않는다(검증 1회차 지적)
+        const ids = e.detail > 0 && st.pressed ? st.pressed : [...st.view.ids];
         st.pressed = undefined;
         for (const id of ids) st.answered.add(id);
-        for (const x of st.buttons) x.disabled = true;
+        // 답하지 않은 요청이 카드에 남아 있으면(그사이 보인 요청은 빠지고 새 요청만 남은 경우 등) 버튼을 잠그지 않는다
+        fillCard(li, st);
         api.command({ cmd: 'decide', ids, allow });
       });
       st.buttons.push(b);

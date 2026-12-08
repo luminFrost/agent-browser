@@ -73,7 +73,7 @@ test('G3: 사람이 허용을 누르기 시작한 뒤(누름) 같은 묶음에 �
   await cards(1, 4);
   expect(await evaluate<boolean>(app, ui, `window.__card.isConnected && window.__card === document.querySelector('#approvals .approval')`), '카드를 통째로 바꾸지 않고 그 자리에서 고친다(누르던 버튼이 사라지지 않게)').toBe(true);
   expect((await attention()).notices, '같은 묶음에 끼면 다시 알리지 않는다').toBe(1);
-  await evaluate(app, ui, `window.__card.querySelector('.allow').click(); 1`);
+  await evaluate(app, ui, `window.__card.querySelector('.allow').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); 1`); // 마우스 뗌(detail 1)
   await waitFor(async () => posts() === 3, '누를 때 보인 3건만 서버에');
   const [rest] = await cards(1, 1);
   await settle();
@@ -147,5 +147,59 @@ test('G4: 페이지가 만든 파일(blob:) 다운로드는 그 페이지의 출
     const l = await cards(2);
     expect(l.map((c) => [c.kind, c.host, c.count]).sort()).toEqual([['download', host(), 1], ['download', host(other), 1]].sort());
     expect(l[0].text).toContain('report.csv');
+  } finally { await other.close(); }
+});
+
+// 검증 1회차 지적(작업 20261208-approval-group): 누르던 사이 그때 보인 요청이 모두 빠지면 답은 아무것도 결정하지 않는다. 버튼이 잠긴 채 남으면 안 된다
+test('표 1: 누르는 사이 그때 보인 요청이 모두 빠지고 새 요청만 남으면, 버튼은 다시 누를 수 있고 새 요청은 허용되지 않은 채 남는다', async () => {
+  await page.goto(`${server.base}/frames?n=1`);
+  await submit();
+  await cards(1, 1);
+  const ui = (await humanUi(app)).targetId;
+  await evaluate(app, ui, `window.__card = document.querySelector('#approvals .approval'); window.__card.querySelector('.allow').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 1`);
+  const tab2 = await page.context().newPage(); // 같은 세션의 다른 탭에서 같은 묶음의 요청
+  await tab2.goto(`${server.base}/frames?n=1`);
+  await submit(tab2);
+  await cards(1, 2);
+  await page.goto(`${server.base}/a`); // 누를 때 보인 요청은 화면을 떠나 빠진다
+  await cards(1, 1);
+  await evaluate(app, ui, `window.__card.querySelector('.allow').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); 1`);
+  await settle();
+  expect(posts(), '누를 때 보지 못한 요청은 허용되지 않는다').toBe(0);
+  const [rest] = await cards(1, 1);
+  expect(await evaluate<boolean>(app, ui, `!document.querySelector('#approvals .approval .allow').disabled`), '버튼이 잠긴 채 남지 않는다').toBe(true);
+  await decide(app, rest.id, 'allow');
+  await waitFor(async () => posts() === 1, '다시 눌러 허용');
+});
+
+test('표 1: 키보드로 누르면(detail 0) 지금 보이는 요청에 답한다. 앞서 누르다 끌어 나간 마우스 누름의 옛 목록은 쓰지 않는다', async () => {
+  await page.goto(`${server.base}/frames?n=4`);
+  await page.evaluate(() => setTimeout(() => [...document.querySelectorAll('form')].slice(0, 3).forEach((f) => (f as HTMLFormElement).submit()), 0));
+  await cards(1, 3);
+  const ui = (await humanUi(app)).targetId;
+  // 마우스로 누르다 밖으로 끌어 나가 취소(click 없음)
+  await evaluate(app, ui, `(() => { const b = document.querySelector('#approvals .approval .allow'); b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); b.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })); return 1; })()`);
+  await page.evaluate(() => setTimeout(() => (document.querySelectorAll('form')[3] as HTMLFormElement).submit(), 0));
+  await cards(1, 4);
+  // 키보드로 누름: 포커스를 두고 click()(Enter·Space와 같이 detail 0)
+  await evaluate(app, ui, `(() => { const b = document.querySelector('#approvals .approval .allow'); b.focus(); b.click(); return 1; })()`);
+  await waitFor(async () => posts() === 4, '지금 보이는 4건 모두 서버에');
+  await cards(0);
+});
+
+test('G4·표 3: 다른 사이트의 iframe이 낸 data: 다운로드는 그 iframe의 출처로 묻는다(바깥 페이지 사이트의 같은 이름 다운로드와 따로 카드)', async () => {
+  const other = await startTestServer();
+  try {
+    await page.goto(`${server.base}/framed?src=${encodeURIComponent(`${other.base}/datadl?name=report.csv`)}`);
+    const frame = await waitFor(async () => page.frames().find((f) => f.url().startsWith(other.base)), 'iframe');
+    await frame.waitForSelector('#go');
+    await frame.evaluate(() => setTimeout(() => (document.querySelector('#go') as HTMLButtonElement).click(), 0));
+    const [first] = await cards(1);
+    expect(first.host, '탭 주소의 사이트가 아니라 iframe의 사이트').toBe(host(other));
+    const tab2 = await page.context().newPage();
+    await tab2.goto(`${server.base}/datadl?name=report.csv`);
+    await tab2.evaluate(() => setTimeout(() => (document.querySelector('#go') as HTMLButtonElement).click(), 0));
+    const l = await cards(2);
+    expect(l.map((c) => [c.kind, c.host, c.count]).sort()).toEqual([['download', host(), 1], ['download', host(other), 1]].sort());
   } finally { await other.close(); }
 });
