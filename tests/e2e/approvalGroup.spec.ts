@@ -177,8 +177,8 @@ test('표 1: 키보드로 누르면(detail 0) 지금 보이는 요청에 답한�
   await page.evaluate(() => setTimeout(() => [...document.querySelectorAll('form')].slice(0, 3).forEach((f) => (f as HTMLFormElement).submit()), 0));
   await cards(1, 3);
   const ui = (await humanUi(app)).targetId;
-  // 마우스로 누르다 밖으로 끌어 나가 취소(click 없음)
-  await evaluate(app, ui, `(() => { const b = document.querySelector('#approvals .approval .allow'); b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); b.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })); return 1; })()`);
+  // 마우스로 누르다 밖으로 끌어 나가 버튼 밖에서 뗌(click 없음, pointercancel도 오지 않는다)
+  await evaluate(app, ui, `(() => { const b = document.querySelector('#approvals .approval .allow'); b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); b.dispatchEvent(new PointerEvent('pointerleave')); document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); return 1; })()`);
   await page.evaluate(() => setTimeout(() => (document.querySelectorAll('form')[3] as HTMLFormElement).submit(), 0));
   await cards(1, 4);
   // 키보드로 누름: 포커스를 두고 click()(Enter·Space와 같이 detail 0)
