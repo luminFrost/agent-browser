@@ -13,19 +13,23 @@ const TOP = new Set(['.aif', '.claude', '.github', '.gitignore', 'CLAUDE.md', 'R
   'playwright.config.ts', 'playwright.dist.config.ts', 'resources', 'scripts', 'src', 'tests', 'tsconfig.build.json', 'tsconfig.json', 'vitest.config.ts']);
 /** docs 안에서 공개해도 되는 것: 설치 절차, 회사 PC 확인표, README 그림, 설계 문서 */
 const DOCS = [/^docs\/setup\.md$/, /^docs\/company-pc-check\.md$/, /^docs\/images\/[^/]+$/, /^docs\/spec\.md$/, /^docs\/design\.md$/, /^docs\/adr\/[^/]+\.md$/, /^docs\/adr\/\.gitkeep$/];
+/** 개발 도구 설정 중 공개하는 것(작업 기록·대화 기록·개인 설정은 아님) */
+const TOOLS = [/^\.aif\/config\.yaml$/, /^\.aif\/plan-questions\.md$/, /^\.aif\/githooks\/[^/]+$/, /^\.aif\/overrides\/[^/]+\.md$/, /^\.claude\/settings\.json$/, /^\.claude\/rules\/.+\.md$/];
 /** 묶은 앱에 있으면 안 되는 개발용 글(작업 번호·내부 문서 이름) */
-const DEV_REF = /(작업|카드) 20\d{6}|\bI-0\d{2}\b|\bADR-\d{4}\b|spec-[a-z-]+\.md/;
+const DEV_REF = /\b20\d{6}-[a-z]|\bI-0\d{2}\b|\bADR-\d{4}\b|\bspec-[a-z]+(?:-[a-z]+)*\b/;
 /** 사용자 문서에는 설계 문서 번호·시험용 환경 변수도 적지 않는다(앱 코드의 시험용 변수는 묶은 앱에서 꺼져 있다) */
 const DEV_TEXT = new RegExp(`${DEV_REF.source}|AGENT_BROWSER_TEST_|\\bAB_TEST_`);
 /** 개발 문서(규칙·설계)는 설계 문서 번호를 쓰되, 공개하지 않는 작업 기록·작업 번호는 가리키지 않는다 */
-const PRIVATE_REF = /(작업|카드) 20\d{6}|\bI-0\d{2}\b|spec-[a-z-]+\.md|docs\/(verify|aif|audit)\/|docs\/(tasks|progress)\.md/;
+const PRIVATE_REF = /\b20\d{6}-[a-z]|\bI-0\d{2}\b|\bspec-[a-z]+(?:-[a-z]+)*\b|docs\/(verify|aif|audit)\/|docs\/(tasks|progress)\.md/;
 const USER_DOCS = ['README.md', 'docs/setup.md', 'docs/company-pc-check.md'];
 const DEV_DOCS = ['CLAUDE.md', 'docs/spec.md', 'docs/design.md', ...tracked.filter((f) => /^docs\/adr\/.+\.md$/.test(f) || /^\.github\/workflows\/.+\.yml$/.test(f))];
 const PUBLIC_DOCS = [...USER_DOCS, ...DEV_DOCS];
 
 describe('공개 저장소 정리 (P1~P5)', () => {
   it('P1 추적 파일이 공개 허용 목록 안에 있다(개발 기록·규칙 파일이 다시 커밋되지 않는다)', () => {
-    const outside = tracked.filter((f) => !TOP.has(f.split('/')[0]) || (f.startsWith('docs/') && !DOCS.some((re) => re.test(f))));
+    const outside = tracked.filter((f) => !TOP.has(f.split('/')[0])
+      || (f.startsWith('docs/') && !DOCS.some((re) => re.test(f)))
+      || (/^\.(aif|claude)\//.test(f) && !TOOLS.some((re) => re.test(f))));
     expect(outside).toEqual([]);
   });
 

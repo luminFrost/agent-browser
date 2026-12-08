@@ -2,13 +2,13 @@
 상태: 승인 · 날짜: 2026-12-01
 
 ## 맥락
-- 사람이 보는 내 탭의 영상·소리를 MP4로 남긴다(spec-recording R1~R6). 녹화 중 다른 탭·세션을 봐도 그 탭을 계속 찍어야 한다(R2). 이 앱은 숨긴 탭을 그리지 않는다(CLAUDE.md 함정, ADR-0009).
-- OS 창은 사람 창 하나여야 한다(spec-embedded-sessions E1, `listWindows`).
+- 사람이 보는 내 탭의 영상·소리를 MP4로 남긴다. 녹화 중 다른 탭·세션을 봐도 그 탭을 계속 찍어야 한다(R2). 이 앱은 숨긴 탭을 그리지 않는다(CLAUDE.md 함정, ADR-0009).
+- OS 창은 사람 창 하나여야 한다(`listWindows`).
 - 스파이크(2026-12-01, macOS arm64, Electron 45.3.2):
   - Q1: 탭 캡처 중인 탭은 `setVisible(false)`로 숨기거나, 다른 view로 덮거나, 창에서 떼어도 계속 그려진다. `backgroundThrottling: true`(사람 탭 설정)에서 `requestAnimationFrame`으로 그리는 페이지도 숨긴 동안 색이 매초 바뀌고 소리도 이어졌다. 따로 그리게 하는 장치가 필요 없다.
-  - Q3: `before-quit`에서 종료를 잠시 막고(preventDefault) 녹화를 멈춰 마지막 조각까지 쓴 뒤 다시 `app.quit` 하면 저장된다. 창 닫기도 같은 길로 간다. 녹화 중인 탭이 닫히면 트랙이 끝나 MediaRecorder가 스스로 멈추고 마지막 조각을 준다.
+  - Q3: `before-quit`에서 종료를 잠시 막고(preventDefault) 녹화를 멈춰 마지막 조각까지 쓴 뒤 다시 `app.quit()` 하면 저장된다. 창 닫기도 같은 길로 간다. 녹화 중인 탭이 닫히면 트랙이 끝나 MediaRecorder가 스스로 멈추고 마지막 조각을 준다.
   - MP4(`video/mp4;codecs=avc1,mp4a.40.2`)는 조각(fragment) MP4다. timeslice를 따르지 않고 키프레임마다 조각을 준다(화면이 계속 바뀌면 약 3초마다, 거의 안 바뀌면 멈출 때 한 번). 조각이 오는 대로 받으면 메모리에 쌓이지 않는다. `mvhd` 길이는 0일 수 있어(조각이 여럿일 때) 길이는 조각(`moof`)의 표본 길이를 더해 본다.
-  - 조각을 받은 순서대로 쓰지 않으면(`await blob.arrayBuffer`가 순서를 바꿈) 영상이 깨진다(AVFoundation "Cannot Decode"). 차례대로 쓰면 AVFoundation·ffmpeg가 오류 없이 읽는다.
+  - 조각을 받은 순서대로 쓰지 않으면(`await blob.arrayBuffer()`가 순서를 바꿈) 영상이 깨진다(AVFoundation "Cannot Decode"). 차례대로 쓰면 AVFoundation·ffmpeg가 오류 없이 읽는다.
   - `videoBitsPerSecond`·`bitsPerSecond`는 적용되지 않았다. 움직이는 회의 같은 화면 약 4Mbps(1시간 약 1.8GB), 무작위 잡음(최악) 67Mbps.
   - 소리를 내지 않는 페이지도 소리 트랙이 생기고 무음이다(-91dB). 오류는 없다.
 
