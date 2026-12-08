@@ -74,7 +74,7 @@ export type BrowserReply =
   | { type: 'sessions'; sessionIds: string[] }
   /** view: 사람 탭을 보는 중이면 human, 세션을 보는 중이면 session(그 세션에 탭이 없으면 targetId 없음) */
   | { type: 'shownTab'; view: 'human' | 'session'; sessionId?: string; targetId?: string; exposed: Rect[]; content: { width: number; height: number }; focusedSession: string | null; focusedUi: boolean; windowFocused: boolean; offscreenFocusCount: number; windowFullScreen: boolean; htmlFullscreen?: number; viewBounds?: Rect; focusedContentsId?: number }
-  /** badge: Dock 배지에 보인 기다리는 승인 수, notices: 띄운 승인 알림 수 */
+  /** badge: Dock 배지에 보인 승인 카드 수(같은 요청은 한 카드로 묶인다), notices: 띄운 승인 알림 수(새 카드마다·답한 뒤 남은 카드) */
   | { type: 'attention'; badge: number; notices: number; bounces: number; noticeFailures: number }
   /** roles: 앱 메뉴 항목 역할(소문자) */
   | { type: 'menu'; roles: string[] }
