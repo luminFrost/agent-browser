@@ -53,8 +53,13 @@ export function installDownloadGate(session: Session, owners: DownloadOwners, qu
     const quarantined = join(options.quarantineDir, `${randomUUID()}-${name}`);
     item.setSavePath(quarantined);
     const done = finished(item);
-    const decision = queue.ask({ sessionId, ...approvalOrigin(item.getURL(), item.getInitiatorOrigin()), kind: 'download', detail: name }, contentsId as number);
-    decision.then((allowed) => { if (!allowed && item.getState() === 'progressing') item.cancel(); });
+    // 묻는 중에 다운로드가 끊기거나 취소되면 그 요청을 카드에서 뺀다(10분 동안 남지 않게. 작업 20261208-approval-group G10).
+    // 연결이 끊기면 done이 아니라 updated의 'interrupted'(이어 받을 수 있음)로 온다(electron.d.ts DownloadItem 'updated')
+    const gone = new AbortController();
+    done.then((state) => { if (state !== 'completed') gone.abort(); });
+    item.on('updated', (_e, state) => { if (state === 'interrupted') gone.abort(); });
+    const decision = queue.ask({ sessionId, ...approvalOrigin(item.getURL(), item.getInitiatorOrigin()), kind: 'download', detail: name }, contentsId as number, gone.signal);
+    decision.then((allowed) => { if (!allowed && ['progressing', 'interrupted'].includes(item.getState())) item.cancel(); }); // 끊긴 것도 취소해 done이 오게(격리 파일을 지운다)
     Promise.all([decision, done]).then(([allowed, state]) => {
       try {
         if (allowed && state === 'completed') {

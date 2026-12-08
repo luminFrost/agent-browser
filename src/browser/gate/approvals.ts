@@ -48,6 +48,8 @@ const groupKey = (r: Request) => JSON.stringify([r.sessionId, r.scheme, r.host, 
 
 interface Pending {
   view: Request;
+  /** 묶음 열쇠(요청을 받을 때 한 번만 만든다) */
+  key: string;
   /** 요청을 낸 탭(webContents id). 탭이 닫히면 취소한다 */
   contentsId: number;
   settle(allowed: boolean): void;
@@ -65,13 +67,15 @@ export interface ApprovalQueueOptions {
 /**
  * 사람 창에 띄우는 승인 요청 줄. 결정·취소되면 줄에서 빠진다.
  * 취소(세션 멈춤, 탭 닫힘)와 시간 초과는 거부와 같다.
+ * 요청이 수천 건 몰려도 느려지지 않게(작업 20261208-approval-group G12) 요청 하나를 받거나 끝낼 때 전체를 훑지 않고,
+ * 사람 창 갱신(onChange)은 한꺼번에 몰린 변화를 모아 한 번만 보낸다
  */
 export class ApprovalQueue {
   private nextId = 1;
   private readonly pending = new Map<string, Pending>();
-  /** 카드(묶음 열쇠)가 생긴 순서. 첫 요청이 끝나도 카드가 자리를 옮기지 않게(누르던 버튼이 움직이지 않게) */
-  private nextOrder = 1;
-  private readonly order = new Map<string, number>();
+  /** 묶음 열쇠 → 그 묶음의 요청 id들. Map은 넣은 순서를 지키고 빈 묶음은 지우므로 카드가 생긴 순서가 된다(누르던 버튼이 움직이지 않게) */
+  private readonly groups = new Map<string, Set<string>>();
+  private emitQueued = false;
 
   private readonly timeoutMs: number;
 
@@ -84,19 +88,20 @@ export class ApprovalQueue {
    * signal이 끝나면(요청을 낸 쪽이 그 요청을 버림) 거부로 끝낸다
    */
   ask(request: Omit<Request, 'id' | 'expiresAt'>, contentsId: number, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return Promise.resolve(false);
     const id = String(this.nextId++);
     const view: Request = { ...request, id, expiresAt: Date.now() + this.timeoutMs };
-    const joins = [...this.pending.values()].some((p) => groupKey(p.view) === groupKey(view));
-    if (!joins) this.order.set(groupKey(view), this.nextOrder++);
+    const key = groupKey(view);
+    let group = this.groups.get(key);
+    const joins = group !== undefined;
+    if (!group) this.groups.set(key, (group = new Set()));
+    group.add(id);
     return new Promise((resolve) => {
-      if (signal?.aborted) return resolve(false);
       const timer = setTimeout(() => this.decide(id, false), this.timeoutMs);
-      this.pending.set(id, { view, contentsId, settle: resolve, timer });
+      this.pending.set(id, { view, key, contentsId, settle: resolve, timer });
       signal?.addEventListener('abort', () => this.decide(id, false), { once: true });
-      // 알림에 넘길 카드는 emit 전에 만든다(onChange 안에서 이 요청이 곧바로 끝나도 비지 않게)
-      const card = joins ? undefined : this.views().find((v) => v.ids.includes(id));
       this.emit();
-      if (card) this.options.onAdded?.(card);
+      if (!joins) this.options.onAdded?.(this.card(key)!);
     });
   }
 
@@ -110,13 +115,13 @@ export class ApprovalQueue {
       if (!p) continue;
       clearTimeout(p.timer);
       this.pending.delete(id);
+      const group = this.groups.get(p.key);
+      group?.delete(id);
+      if (group?.size === 0) this.groups.delete(p.key);
       p.settle(allowed);
       changed = true;
     }
-    if (!changed) return;
-    const live = new Set([...this.pending.values()].map((p) => groupKey(p.view)));
-    for (const key of this.order.keys()) if (!live.has(key)) this.order.delete(key);
-    this.emit();
+    if (changed) this.emit();
   }
 
   /**
@@ -125,10 +130,11 @@ export class ApprovalQueue {
    */
   answer(ids: readonly string[], allowed: boolean, cardKey?: string): void {
     // 누를 때 보인 요청이 그사이 모두 끝났어도 사람이 답한 카드(cardKey)는 안다(검증 2회차)
-    const keys = new Set(ids.map((id) => this.pending.get(id)).filter((p) => p !== undefined).map((p) => groupKey(p.view)));
+    const keys = new Set<string>();
+    for (const id of ids) { const p = this.pending.get(id); if (p) keys.add(p.key); }
     if (cardKey !== undefined) keys.add(cardKey);
     this.decideAll(ids, allowed);
-    for (const card of this.views()) if (keys.has(card.key)) this.options.onAdded?.(card);
+    for (const key of keys) { const card = this.card(key); if (card) this.options.onAdded?.(card); }
   }
 
   /** 탭이 닫혔다: 그 탭의 요청을 거부로 끝낸다 */
@@ -136,16 +142,24 @@ export class ApprovalQueue {
     this.decideAll([...this.pending].filter(([, p]) => p.contentsId === contentsId).map(([id]) => id), false);
   }
 
-  /** 카드들: 묶음마다 하나, 먼저 온 묶음부터. id는 묶음의 첫 요청 id */
+  /** 카드들: 묶음마다 하나, 카드가 생긴 순서. id는 묶음의 첫 요청 id */
   views(): ApprovalView[] {
-    const groups = new Map<string, ApprovalView>();
-    for (const { view } of this.pending.values()) {
-      const g = groups.get(groupKey(view));
-      if (!g) groups.set(groupKey(view), { ...view, ids: [view.id], count: 1, key: groupKey(view) });
-      else { g.ids.push(view.id); g.count++; g.expiresAt = Math.min(g.expiresAt, view.expiresAt); }
-    }
-    return [...groups.values()].sort((a, b) => (this.order.get(a.key) ?? 0) - (this.order.get(b.key) ?? 0));
+    return [...this.groups.keys()].map((key) => this.card(key)!);
   }
 
-  private emit(): void { this.onChange(this.views()); }
+  /** 묶음 하나의 카드. 요청은 받은 순서로 들어 있고 시간 제한이 같아 첫 요청이 가장 먼저 끝난다 */
+  private card(key: string): ApprovalView | undefined {
+    const group = this.groups.get(key);
+    if (!group || group.size === 0) return undefined;
+    const ids = [...group];
+    const first = this.pending.get(ids[0])!.view;
+    return { ...first, ids, count: ids.length, key };
+  }
+
+  /** 사람 창 갱신은 같은 차례에 몰린 변화를 모아 한 번만 보낸다(마이크로태스크) */
+  private emit(): void {
+    if (this.emitQueued) return;
+    this.emitQueued = true;
+    queueMicrotask(() => { this.emitQueued = false; this.onChange(this.views()); });
+  }
 }

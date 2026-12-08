@@ -260,3 +260,31 @@ test('표 1: 카드 A를 허용한 직후 그 자리로 올라온 카드 B를 �
     await cards(0);
   } finally { await other.close(); }
 });
+
+test('G10: 승인을 기다리는 다운로드가 끊기면 그 요청은 카드에서 빠지고 배지가 준다. 같은 카드의 다른 요청은 남는다', async () => {
+  await page.goto(`${server.base}/a`);
+  // 같은 이름 같은 사이트: 하나는 끝까지 받는 것, 하나는 도중에 끊기는 것
+  await page.evaluate(() => { setTimeout(() => { location.href = '/brokenfile?name=data.bin&ms=1500'; }, 0); });
+  await cards(1, 1);
+  const tab2 = await page.context().newPage();
+  await tab2.goto(`${server.base}/a`);
+  await tab2.evaluate(() => { setTimeout(() => { location.href = '/file'; }, 0); });
+  const [card] = await cards(1, 2);
+  expect(card.kind).toBe('download');
+  await waitFor(async () => { const l = await approvals(app); return l.length === 1 && l[0].count === 1 ? l : undefined; }, '끊긴 다운로드가 빠져 1건');
+  expect((await attention()).badge).toBe(1);
+});
+
+test('G11: 세션 이름을 바꾸면 이미 떠 있는 그 세션의 승인 카드 글자가 바로 새 이름이 된다', async () => {
+  await page.goto(`${server.base}/frames?n=1`);
+  await submit();
+  const [card] = await cards(1, 1);
+  const ui = (await humanUi(app)).targetId;
+  await evaluate(app, ui, `window.__card = document.querySelector('#approvals .approval'); 1`);
+  const sel = `#sessions .session[data-session-id="${a.id}"]`;
+  await evaluate(app, ui, `document.querySelector('${sel} .rename').click()`);
+  await evaluate(app, ui, `(() => { const i = document.querySelector('${sel} input.label-edit'); i.value = '결제 점검'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return 1; })()`);
+  await waitFor(async () => (await approvals(app))[0]?.text.includes('결제 점검') || undefined, '카드에 새 이름');
+  expect(await evaluate<boolean>(app, ui, `window.__card === document.querySelector('#approvals .approval')`), '카드를 새로 만들지 않는다').toBe(true);
+  expect((await approvals(app))[0].id).toBe(card.id);
+});

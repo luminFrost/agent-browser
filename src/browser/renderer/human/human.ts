@@ -525,6 +525,7 @@ interface Window {
   api.onSessions((payload) => {
     lastSessions = payload;
     renderSessions();
+    renderApprovals(); // 세션 이름이 바뀌면 떠 있는 승인 카드 글자도 바로(카드는 그 자리에서 고친다. 작업 20261208-approval-group G11)
   });
 
   // 승인 요청(R12·R13): "세션 · 호스트 · 무엇 — 허용/거부"

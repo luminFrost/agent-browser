@@ -248,3 +248,31 @@ describe('카드 열쇠·순서·다시 알림 (작업 20261208-approval-group �
     expect(q.views().map((v) => [v.host, v.count])).toEqual([['example.test:443', 1], ['b.test', 1]]);
   });
 });
+
+describe('많은 요청 (작업 20261208-approval-group G12, 사람 지시)', () => {
+  it('G12: 같은 묶음 요청 5000건을 받고 한 번에 답해도 0.5초 안에 끝난다', async () => {
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
+    const t0 = process.hrtime.bigint();
+    const results = Array.from({ length: 5000 }, () => q.ask(req, 7));
+    const [card] = q.views();
+    q.answer(card.ids, false, card.key);
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    expect(card.count).toBe(5000);
+    expect(ms, `걸린 시간 ${ms.toFixed(1)}ms`).toBeLessThan(500);
+    await expect(Promise.all(results)).resolves.toHaveLength(5000);
+    expect(q.views()).toEqual([]);
+  });
+
+  it('G12: 한꺼번에 몰린 요청 1000건은 사람 창 갱신(onChange)을 한 번으로 모은다', async () => {
+    const changes: ApprovalView[][] = [];
+    const q = new ApprovalQueue((v) => changes.push(v), { timeoutMs: 60_000 });
+    for (let i = 0; i < 1000; i++) void q.ask(req, 7);
+    await Promise.resolve();
+    expect(changes).toHaveLength(1);
+    expect(changes[0][0].count).toBe(1000);
+    q.answer(q.views()[0].ids, true);
+    await Promise.resolve();
+    expect(changes).toHaveLength(2);
+    expect(changes[1]).toEqual([]);
+  });
+});

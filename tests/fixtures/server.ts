@@ -92,6 +92,12 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
       case '/me': return res.end(html('Me', cookies.includes('sid=ok') ? '<p id="state">logged-in</p>' : '<p id="state">anonymous</p>'));
       case '/form': return res.end(html('Form', '<form method="post" action="/submit"><input name="a" value="1"><button id="submit">go</button></form>'));
       case '/submit': await readBody(req); return res.end(html('Submitted', 'received'));
+      case '/brokenfile': {
+        // 다운로드 도중 연결을 끊는다(끊긴 다운로드. 작업 20261208-approval-group G10)
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${url.searchParams.get('name') ?? 'broken.bin'}"`, 'content-length': '1000000' });
+        res.write(Buffer.alloc(1000, 3));
+        return setTimeout(() => res.destroy(), Number(url.searchParams.get('ms') ?? 1500));
+      }
       case '/slowfile': {
         // 응답 헤더를 늦게 보내는 다운로드(응답 전에 탭을 닫는 경우)
         return setTimeout(() => {
