@@ -1,4 +1,4 @@
-# Apple Silicon dmg를 만들어 GitHub Release에 올린다(카드 20261119-release-ci).
+# Apple Silicon dmg를 만들어 GitHub Release에 올린다.
 # 다른 PC는 소스 없이 이 Release의 dmg로 설치한다(docs/setup.md, README "빠른 시작").
 #   - v* 태그를 push하면 그 태그로 올린다. 태그는 package.json 버전과 같아야 한다(v0.2.0 ↔ 0.2.0).
 #   - Actions 화면에서 수동 실행하면 package.json 버전으로 태그를 만들어 올린다.
@@ -54,7 +54,7 @@ jobs:
       - name: dmg 만들기
         run: npm run dist
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false' # 서명하지 않는다(ad-hoc). spec-mac-app
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false' # 서명하지 않는다(ad-hoc)
 
       # 업데이트 서명 전 바꿔치기 막기(ADR-0013): 사람이 이 Mac에서 서명할 때 이 지문과 맞춰 본다(docs/setup.md Release 4)
       - name: dmg 지문

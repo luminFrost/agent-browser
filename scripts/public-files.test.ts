@@ -18,9 +18,9 @@ const DEV_REF = /(작업|카드) 20\d{6}|\bI-0\d{2}\b|\bADR-\d{4}\b|spec-[a-z-]+
 /** 사용자 문서에는 설계 문서 번호·시험용 환경 변수도 적지 않는다(앱 코드의 시험용 변수는 묶은 앱에서 꺼져 있다) */
 const DEV_TEXT = new RegExp(`${DEV_REF.source}|AGENT_BROWSER_TEST_|\\bAB_TEST_`);
 /** 개발 문서(규칙·설계)는 설계 문서 번호를 쓰되, 공개하지 않는 작업 기록·작업 번호는 가리키지 않는다 */
-const PRIVATE_REF = /(작업|카드) 20\d{6}|\bI-0\d{2}\b|spec-[a-z-]+\.md|docs\/(verify|aif|audit)\//;
+const PRIVATE_REF = /(작업|카드) 20\d{6}|\bI-0\d{2}\b|spec-[a-z-]+\.md|docs\/(verify|aif|audit)\/|docs\/(tasks|progress)\.md/;
 const USER_DOCS = ['README.md', 'docs/setup.md', 'docs/company-pc-check.md'];
-const DEV_DOCS = ['CLAUDE.md', 'docs/spec.md', 'docs/design.md', ...tracked.filter((f) => /^docs\/adr\/.+\.md$/.test(f))];
+const DEV_DOCS = ['CLAUDE.md', 'docs/spec.md', 'docs/design.md', ...tracked.filter((f) => /^docs\/adr\/.+\.md$/.test(f) || /^\.github\/workflows\/.+\.yml$/.test(f))];
 const PUBLIC_DOCS = [...USER_DOCS, ...DEV_DOCS];
 
 describe('공개 저장소 정리 (P1~P5)', () => {

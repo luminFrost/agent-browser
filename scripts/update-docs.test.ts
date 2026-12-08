@@ -1,13 +1,22 @@
 // 카드 20261123-update-notice U4: 앱 안 업데이트를 사람·Claude가 문서로 알 수 있는지(검증 2회차: 문서를 지워도 시험이 통과하던 빈틈)
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = resolve(__dirname, '..');
 const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8');
 
-// 설계 문서(ADR)·옛 확인표는 공개하지 않으므로(공개 저장소 정리 2026-12-08) 공개 문서로 같은 내용을 확인한다
+// 옛 확인표는 공개하지 않으므로(공개 저장소 정리 2026-12-08) 지금 확인표로 같은 내용을 확인한다
 describe('앱 안 업데이트 문서 (U4)', () => {
+  it('ADR-0010이 있고 끄는 법 두 가지(설정 파일·환경 변수), 1시간 간격과 "업데이트 확인…" 메뉴를 적고 6시간은 남기지 않는다', () => {
+    expect(existsSync(join(ROOT, 'docs', 'adr', '0010-in-app-update.md'))).toBe(true);
+    const adr = read('docs', 'adr', '0010-in-app-update.md');
+    expect(adr).toContain('"updateCheck": false');
+    expect(adr).toContain('AGENT_BROWSER_UPDATE_CHECK=off');
+    expect(adr).toContain('1시간');
+    expect(adr).toContain('업데이트 확인…');
+    expect(adr).not.toContain('6시간');
+  });
   it('README가 업데이트 버튼과 끄는 법 두 가지(설정 파일·환경 변수)를 적는다', () => {
     const readme = read('README.md');
     expect(readme).toContain('**업데이트**');
