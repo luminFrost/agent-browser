@@ -1,5 +1,5 @@
-// 공개 저장소에는 설치·사용에 필요한 것만 둔다(사람 결정 2026-12-08).
-// 개발 기록·규칙 파일이 다시 커밋되거나, 공개 문서·묶은 앱에 개발용 글(작업 번호·내부 문서 이름)이 들어가면 실패한다
+// 공개 저장소는 공개 프로젝트 관례를 따른다(사람 결정 2026-12-08): 설치·사용 문서와 개발 규칙·설계 문서는 공개,
+// 작업 기록·검증 보고·작업별 목표 문서는 이 PC에만. 그것이 다시 커밋되거나, 공개 문서·묶은 앱에 작업 번호가 들어가면 실패한다
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, normalize, resolve } from 'node:path';
@@ -9,15 +9,19 @@ const ROOT = resolve(__dirname, '..');
 const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean);
 
 /** 공개해도 되는 최상위 항목 */
-const TOP = new Set(['.github', '.gitignore', 'CLAUDE.md', 'README.md', 'docs', 'eslint.config.mjs', 'package-lock.json', 'package.json',
+const TOP = new Set(['.aif', '.claude', '.github', '.gitignore', 'CLAUDE.md', 'README.md', 'docs', 'eslint.config.mjs', 'package-lock.json', 'package.json',
   'playwright.config.ts', 'playwright.dist.config.ts', 'resources', 'scripts', 'src', 'tests', 'tsconfig.build.json', 'tsconfig.json', 'vitest.config.ts']);
-/** docs 안에서 공개해도 되는 것: 설치 절차, 회사 PC 확인표, README 그림 */
-const DOCS = [/^docs\/setup\.md$/, /^docs\/company-pc-check\.md$/, /^docs\/images\/[^/]+$/];
+/** docs 안에서 공개해도 되는 것: 설치 절차, 회사 PC 확인표, README 그림, 설계 문서 */
+const DOCS = [/^docs\/setup\.md$/, /^docs\/company-pc-check\.md$/, /^docs\/images\/[^/]+$/, /^docs\/spec\.md$/, /^docs\/design\.md$/, /^docs\/adr\/[^/]+\.md$/, /^docs\/adr\/\.gitkeep$/];
 /** 묶은 앱에 있으면 안 되는 개발용 글(작업 번호·내부 문서 이름) */
 const DEV_REF = /(작업|카드) 20\d{6}|\bI-0\d{2}\b|\bADR-\d{4}\b|spec-[a-z-]+\.md/;
-/** 공개 문서에는 시험용 환경 변수도 적지 않는다(앱 코드의 시험용 변수는 묶은 앱에서 꺼져 있다) */
+/** 사용자 문서에는 설계 문서 번호·시험용 환경 변수도 적지 않는다(앱 코드의 시험용 변수는 묶은 앱에서 꺼져 있다) */
 const DEV_TEXT = new RegExp(`${DEV_REF.source}|AGENT_BROWSER_TEST_|\\bAB_TEST_`);
-const PUBLIC_DOCS = ['README.md', 'CLAUDE.md', 'docs/setup.md', 'docs/company-pc-check.md'];
+/** 개발 문서(규칙·설계)는 설계 문서 번호를 쓰되, 공개하지 않는 작업 기록·작업 번호는 가리키지 않는다 */
+const PRIVATE_REF = /(작업|카드) 20\d{6}|\bI-0\d{2}\b|spec-[a-z-]+\.md|docs\/(verify|aif|audit)\//;
+const USER_DOCS = ['README.md', 'docs/setup.md', 'docs/company-pc-check.md'];
+const DEV_DOCS = ['CLAUDE.md', 'docs/spec.md', 'docs/design.md', ...tracked.filter((f) => /^docs\/adr\/.+\.md$/.test(f))];
+const PUBLIC_DOCS = [...USER_DOCS, ...DEV_DOCS];
 
 describe('공개 저장소 정리 (P1~P5)', () => {
   it('P1 추적 파일이 공개 허용 목록 안에 있다(개발 기록·규칙 파일이 다시 커밋되지 않는다)', () => {
@@ -25,10 +29,12 @@ describe('공개 저장소 정리 (P1~P5)', () => {
     expect(outside).toEqual([]);
   });
 
-  it('P3 공개 문서에 개발용 글(작업 번호·내부 문서 이름·시험용 환경 변수)이 없다', () => {
-    for (const f of PUBLIC_DOCS) {
-      const hits = readFileSync(join(ROOT, f), 'utf8').split('\n').filter((l) => DEV_TEXT.test(l));
-      expect(hits, f).toEqual([]);
+  it('P3 사용자 문서에 개발용 글(작업 번호·설계 문서 번호·시험용 환경 변수)이 없고, 개발 문서는 공개하지 않는 작업 기록·작업 번호를 가리키지 않는다', () => {
+    for (const [docs, re] of [[USER_DOCS, DEV_TEXT], [DEV_DOCS, PRIVATE_REF]] as const) {
+      for (const f of docs) {
+        const hits = readFileSync(join(ROOT, f), 'utf8').split('\n').filter((l) => re.test(l));
+        expect(hits, f).toEqual([]);
+      }
     }
   });
 

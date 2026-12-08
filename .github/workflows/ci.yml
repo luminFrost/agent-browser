@@ -55,4 +55,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      - run: npm run build # 단위 시험이 묶은 앱 코드(dist)도 검사한다(scripts/public-files.test.ts)
       - run: npx vitest run
