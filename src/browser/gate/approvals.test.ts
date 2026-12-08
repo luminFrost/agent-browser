@@ -263,6 +263,18 @@ describe('많은 요청 (작업 20261208-approval-group G12, 사람 지시)', ()
     expect(q.views()).toEqual([]);
   });
 
+  it('G12: 요청 수에 비례해서만 는다 — 서로 다른 사이트 1만 건과 같은 묶음 1만 건이 섞여도 1초 안(요청마다 전체를 훑으면 제곱으로 늘어 걸린다)', async () => {
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
+    const t0 = process.hrtime.bigint();
+    const results = Array.from({ length: 20000 }, (_, i) => q.ask(i % 2 ? req : { ...req, host: `h${i}.test` }, 7));
+    const views = q.views();
+    for (const v of views) q.answer(v.ids, false, v.key);
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    expect(views).toHaveLength(10001);
+    expect(ms, `걸린 시간 ${ms.toFixed(1)}ms`).toBeLessThan(1000);
+    await expect(Promise.all(results)).resolves.toHaveLength(20000);
+  });
+
   it('G12: 한꺼번에 몰린 요청 1000건은 사람 창 갱신(onChange)을 한 번으로 모은다', async () => {
     const changes: ApprovalView[][] = [];
     const q = new ApprovalQueue((v) => changes.push(v), { timeoutMs: 60_000 });
