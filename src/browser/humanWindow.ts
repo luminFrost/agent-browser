@@ -623,7 +623,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     switch (c.cmd) {
       case 'stopSession': return events.stopSession(c.sessionId);
       case 'sleepIdle': return events.sleepIdle();
-      case 'decide': return Array.isArray(c.ids) && c.ids.every((x) => typeof x === 'string') ? events.decide(c.ids, c.allow === true, typeof c.key === 'string' ? c.key : undefined) : undefined;
+      case 'decide': return Array.isArray(c.ids) && c.ids.length > 0 && c.ids.every((x) => typeof x === 'string') ? events.decide(c.ids, c.allow === true, typeof c.key === 'string' ? c.key : undefined) : undefined;
       case 'view':
         // 사람이 "내 탭으로"(또는 보던 세션의 보기를 다시 눌러) 내 화면을 고르면 따라 보기를 끈다(F4)
         if (c.sessionId === null) setFollow(false);

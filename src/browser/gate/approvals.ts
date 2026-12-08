@@ -58,7 +58,7 @@ interface Pending {
 export interface ApprovalQueueOptions {
   /** 답이 없을 때 거부로 끝내기까지 시간(기본 DEFAULT_APPROVAL_TIMEOUT_MS) */
   timeoutMs?: number;
-  /** 새 요청이 생겼다(알림·배지·따라 보기) */
+  /** 새 카드가 생겼거나, 사람이 답한 뒤 같은 카드에 남은 요청이 있다(알림·따라 보기. 배지는 onChange가 맡는다) */
   onAdded?(view: ApprovalView): void;
 }
 

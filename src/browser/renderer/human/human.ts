@@ -577,6 +577,8 @@ interface Window {
       b.addEventListener('pointerdown', () => { st.pressed = [...st.view.ids]; });
       b.addEventListener('pointercancel', () => { st.pressed = undefined; });
       b.addEventListener('click', (e) => {
+        // 더블클릭의 둘째 클릭부터는 무시한다: 첫 클릭 뒤 끼어든 요청이 남아 버튼이 풀려 있으면 둘째 누름이 그 요청까지 잡는다(검증 3회차, 사람 결정)
+        if (e.detail > 1) return;
         // 키보드(Enter·Space, detail 0)는 지금 보이는 요청들. 앞서 끌어 나가 취소된 마우스 누름의 옛 목록은 쓰지 않는다(검증 1회차 지적)
         const ids = e.detail > 0 && st.pressed ? st.pressed : [...st.view.ids];
         st.pressed = undefined;

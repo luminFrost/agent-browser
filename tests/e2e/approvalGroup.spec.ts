@@ -220,3 +220,20 @@ test('표 3·G5: 출처를 모르는(sandbox iframe) 같은 이름 다운로드 
   expect(after.map((c) => c.id), '끝난 요청의 카드가 남지 않는다').toEqual([l[1].id]);
   expect((await attention()).badge).toBe(after.length);
 });
+
+test('표 1: 허용을 더블클릭하는 사이 요청이 끼어도, 둘째 클릭은 끼어든 요청을 허용하지 않는다(검증 3회차)', async () => {
+  await page.goto(`${server.base}/frames?n=4`);
+  await page.evaluate(() => setTimeout(() => [...document.querySelectorAll('form')].slice(0, 3).forEach((f) => (f as HTMLFormElement).submit()), 0));
+  await cards(1, 3);
+  const ui = (await humanUi(app)).targetId;
+  await evaluate(app, ui, `window.__allow = document.querySelector('#approvals .approval .allow'); window.__allow.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 1`);
+  await page.evaluate(() => setTimeout(() => (document.querySelectorAll('form')[3] as HTMLFormElement).submit(), 0));
+  await cards(1, 4);
+  // 더블클릭: 첫 클릭(detail 1) 바로 뒤 둘째 누름과 클릭(detail 2). 화면이 다시 그려지기 전에 이어진다
+  await evaluate(app, ui, `(() => { const b = window.__allow; b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })); return 1; })()`);
+  await waitFor(async () => posts() === 3, '첫 클릭의 3건');
+  await settle();
+  expect(posts(), '둘째 클릭이 끼어든 요청을 허용하지 않는다').toBe(3);
+  expect(server.hits).not.toContain('POST /submit?i=3');
+  await cards(1, 1);
+});
