@@ -130,3 +130,18 @@ test('G8: 최상위 화면의 폼 제출(POST로 페이지 이동)은 기다리�
   await waitFor(async () => posts() === 1, '서버가 받음');
   await waitFor(async () => (await page.title()) === 'Submitted', '결과 페이지');
 });
+
+test('G4: 페이지가 만든 파일(blob:) 다운로드는 그 페이지의 출처로 묻는다. 같은 세션·같은 파일 이름이라도 사이트가 다르면 따로 카드(자체 검토 2회차)', async () => {
+  const other = await startTestServer();
+  try {
+    await page.goto(`${server.base}/blobdl?name=report.csv`);
+    await page.evaluate(() => setTimeout(() => (document.querySelector('#go') as HTMLButtonElement).click(), 0));
+    await cards(1);
+    const tab2 = await page.context().newPage();
+    await tab2.goto(`${other.base}/blobdl?name=report.csv`);
+    await tab2.evaluate(() => setTimeout(() => (document.querySelector('#go') as HTMLButtonElement).click(), 0));
+    const l = await cards(2);
+    expect(l.map((c) => [c.kind, c.host, c.count]).sort()).toEqual([['download', host(), 1], ['download', host(other), 1]].sort());
+    expect(l[0].text).toContain('report.csv');
+  } finally { await other.close(); }
+});

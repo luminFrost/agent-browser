@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApprovalQueue, approvalNotice, approvalTimeoutMs, DEFAULT_APPROVAL_TIMEOUT_MS } from './approvals';
+import { ApprovalQueue, approvalNotice, approvalOrigin, approvalTimeoutMs, DEFAULT_APPROVAL_TIMEOUT_MS } from './approvals';
 import type { ApprovalView } from '../../shared/approval';
 
 const req = { sessionId: 's1', scheme: 'https:', host: 'example.test:443', kind: 'form' as const };
@@ -136,7 +136,7 @@ describe('같은 승인 요청 묶기 (작업 20261208-approval-group)', () => {
     expect(q.views()[0].count).toBe(1);
   });
 
-  it('G4: 프로토콜만 다른 요청(같은 호스트의 http와 https)은 따로 카드(자체 검토 지적, 사람 결정 2026-12-08)', () => {
+  it('5-1: 프로토콜만 다른 요청(같은 호스트의 http와 https)은 따로 카드(자체 검토 지적, 사람 결정 2026-12-08)', () => {
     const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
     void q.ask({ ...req, host: 'example.test' }, 7);
     void q.ask({ ...req, host: 'example.test', scheme: 'http:' }, 7);
@@ -162,5 +162,23 @@ describe('같은 승인 요청 묶기 (작업 20261208-approval-group)', () => {
     void q.ask(req, 8);
     q.cancelContents(7);
     expect(q.views()[0].count).toBe(1);
+  });
+});
+
+describe('승인 카드의 출처 (작업 20261208-approval-group, 자체 검토 2회차 지적)', () => {
+  it('보통 주소는 그 주소의 프로토콜·호스트', () => {
+    expect(approvalOrigin('https://a.test:8443/x', 'https://page.test/')).toEqual({ scheme: 'https:', host: 'a.test:8443' });
+  });
+  it('blob:·filesystem: 주소는 안에 든 출처(페이지가 만든 파일이라 호스트가 비지 않게)', () => {
+    expect(approvalOrigin('blob:https://a.test/0f3c', 'https://other.test/')).toEqual({ scheme: 'https:', host: 'a.test' });
+    expect(approvalOrigin('blob:http://evil.test:81/9a', 'https://other.test/')).toEqual({ scheme: 'http:', host: 'evil.test:81' });
+    expect(approvalOrigin('filesystem:https://a.test/temporary/f.txt', 'https://other.test/')).toEqual({ scheme: 'https:', host: 'a.test' });
+  });
+  it('data: 주소처럼 출처가 없으면 그 요청을 낸 페이지의 출처', () => {
+    expect(approvalOrigin('data:text/csv,a', 'https://a.test/p')).toEqual({ scheme: 'https:', host: 'a.test' });
+    expect(approvalOrigin('data:text/csv,a', 'http://b.test:82/p')).toEqual({ scheme: 'http:', host: 'b.test:82' });
+  });
+  it('페이지 출처도 없으면 원래 주소의 프로토콜을 쓰고 호스트는 "알 수 없음"(다른 사이트와 섞일 빈 호스트를 쓰지 않는다)', () => {
+    expect(approvalOrigin('data:text/csv,a', 'about:blank')).toEqual({ scheme: 'data:', host: '(알 수 없음)' });
   });
 });

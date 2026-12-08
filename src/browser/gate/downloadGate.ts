@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { safeFileName, uniqueName } from '../../shared/fileName';
-import type { ApprovalQueue } from './approvals';
+import { approvalOrigin, type ApprovalQueue } from './approvals';
 
 export interface DownloadGateOptions {
   /** 허용된 파일과 사람 창의 파일이 가는 곳 */
@@ -53,7 +53,7 @@ export function installDownloadGate(session: Session, owners: DownloadOwners, qu
     const quarantined = join(options.quarantineDir, `${randomUUID()}-${name}`);
     item.setSavePath(quarantined);
     const done = finished(item);
-    const decision = queue.ask({ sessionId, scheme: new URL(item.getURL()).protocol, host: new URL(item.getURL()).host, kind: 'download', detail: name }, contentsId as number);
+    const decision = queue.ask({ sessionId, ...approvalOrigin(item.getURL(), contents.getURL()), kind: 'download', detail: name }, contentsId as number);
     decision.then((allowed) => { if (!allowed && item.getState() === 'progressing') item.cancel(); });
     Promise.all([decision, done]).then(([allowed, state]) => {
       try {

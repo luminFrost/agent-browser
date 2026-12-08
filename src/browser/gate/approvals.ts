@@ -11,6 +11,20 @@ export function approvalTimeoutMs(env: Record<string, string | undefined>): numb
 
 const KIND_LABEL = { form: '폼 제출', download: '다운로드' } as const;
 
+/**
+ * 승인 카드에 보일 출처(프로토콜·호스트). blob:·filesystem:은 안에 든 출처, data:처럼 출처가 없으면 요청을 낸 페이지의 출처.
+ * 그것도 없으면 호스트를 "(알 수 없음)"으로 둔다: 빈 호스트끼리 다른 사이트가 한 카드로 묶이지 않게(자체 검토 2회차 지적)
+ */
+export function approvalOrigin(url: string, pageUrl: string): { scheme: string; host: string } {
+  const parse = (u: string) => { try { return new URL(u); } catch { return undefined; } };
+  let p = parse(url);
+  if (p && (p.protocol === 'blob:' || p.protocol === 'filesystem:')) p = parse(url.slice(p.protocol.length));
+  if (p?.host) return { scheme: p.protocol, host: p.host };
+  const page = parse(pageUrl);
+  if (page?.host) return { scheme: page.protocol, host: page.host };
+  return { scheme: p?.protocol ?? parse(url)?.protocol ?? '', host: '(알 수 없음)' };
+}
+
 /** 카드·알림에 보이는 호스트: 암호화하지 않는 http면 http://를 붙여 https 카드와 구별한다(사람 창 렌더러도 같은 규칙) */
 export const shownHost = (v: { scheme: string; host: string }) => (v.scheme === 'http:' ? `http://${v.host}` : v.host);
 
