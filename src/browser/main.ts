@@ -12,7 +12,7 @@ import { DOWNLOADS_FLAG, HIDDEN_FLAG, SHARED_PARTITION, USER_DATA_FLAG } from '.
 import { ApprovalQueue, approvalNotice, approvalTimeoutMs } from './gate/approvals';
 import { AgentInputGate, AGENT_INPUT_GRACE_MS } from './agentInput';
 import { installFormGate } from './gate/formGate';
-import { installDownloadGate } from './gate/downloadGate';
+import { installDownloadGate, interruptGraceMs } from './gate/downloadGate';
 import { startUpdater, type Updater } from './updater';
 import { join } from 'node:path';
 import { captureNotice, saveCapture } from './capture';
@@ -98,17 +98,21 @@ const forgetSession = (sessionId: string) => {
   if (i >= 0) order.splice(i, 1);
 };
 /**
- * 승인 요청(R12·R13). 새 요청이 오면 알리고(알림·Dock 배지), 따라 보기가 켜져 있으면 그 세션을 보인다.
+ * 승인 요청(R12·R13). 같은 요청은 카드 하나로 묶는다(작업 20261208-approval-group). 새 카드가 생기거나 답한 뒤 남은 카드가 있으면 알리고(알림·Dock 튀기기),
+ * 배지에는 카드 수를 보이며, 따라 보기가 켜져 있으면 그 세션을 보인다.
  * 답이 없으면 정한 시간 뒤 거부로 끝난다(카드 20261122-approval-attention)
  */
 /** 에이전트 입력(CDP Input.*) 중인 세션. 그때만 그 세션 탭의 마우스를 통과시킨다(카드 20261122-agent-input-lock) */
 const agentInput = new AgentInputGate(AGENT_INPUT_GRACE_MS);
 let badge = 0;
 let notices = 0;
+/** 사람 창에 승인 카드 목록을 보낸 횟수(시험·진단용. 몰린 요청을 모아 보내는지 본다, 작업 20261208-approval-group G12) */
+let approvalUpdates = 0;
 /** 알림 대신 Dock을 튀긴 수, 알림이 표시되지 못한 수(P6. Electron 42부터 macOS 알림은 서명된 앱에서만 보이고 아니면 failed가 온다) */
 let bounces = 0;
 let noticeFailures = 0;
 const approvals = new ApprovalQueue((views) => {
+  approvalUpdates++;
   human?.showApprovals(views);
   badge = views.length;
   app.setBadgeCount(badge); // 지원하지 않는 곳(일부 Linux)에서는 false를 돌려줄 뿐이다
@@ -401,7 +405,7 @@ const handle = async (m: LauncherToBrowser): Promise<BrowserReply | undefined> =
     case 'shownTab':
       return shownTab();
     case 'attention':
-      return { type: 'attention', badge, notices, bounces, noticeFailures };
+      return { type: 'attention', badge, notices, bounces, noticeFailures, approvalUpdates };
     case 'menu': {
       // 앱 메뉴에 든 항목의 역할(시험·진단용, 카드 20261123-qa-followups Q5)
       const roles: string[] = [];
@@ -682,12 +686,13 @@ app.whenReady().then(() => {
   }, approvals, {
     downloadsDir,
     quarantineDir: join(app.getPath('userData'), QUARANTINE_DIR_NAME),
+    interruptGraceMs: interruptGraceMs(process.env),
   });
 
   human = createHumanWindow(showWindows, {
     stopSession: (sessionId) => send({ type: 'stopRequested', sessionId }),
     sleepIdle: () => send({ type: 'sleepRequested' }),
-    decide: (id, allow) => approvals.decide(id, allow),
+    decide: (ids, allow, cardKey) => approvals.answer(ids, allow, cardKey),
     renameSession: (sessionId, raw) => {
       const label = cleanLabel(raw);
       if (!(agents.has(sessionId) || sleeping.has(sessionId)) || label === undefined) return; // 빈 이름이면 그대로 둔다

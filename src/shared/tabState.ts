@@ -30,7 +30,8 @@ export type HumanCommand =
   | { cmd: 'sleepIdle' }
   /** 왼쪽 영역에 볼 대상: 세션 id 또는 null(내 탭) */
   | { cmd: 'view'; sessionId: string | null }
-  | { cmd: 'decide'; id: string; allow: boolean }
+  /** 사람에게 보인 요청 id들(마우스는 누르기 시작한 순간, 키보드는 누른 순간)에 답한다. key는 그 카드의 묶음 열쇠(작업 20261208-approval-group) */
+  | { cmd: 'decide'; ids: string[]; allow: boolean; key?: string }
   /** 사람 창 UI의 화면 크기가 바뀌었다. 창 내용 높이는 resize 이벤트 없이 바뀔 수 있다(Linux 메뉴 막대) */
   | { cmd: 'relayout' }
   /** 에이전트 따라 보기를 켜거나 끈다(카드 20261120-follow-agents) */

@@ -36,7 +36,7 @@ test('R12: 세션 A의 폼 제출은 서버에 닿기 전에 멈추고 사람 �
   await decide(app, req.id, 'allow');
   await waitFor(async () => posts() === 1, '서버가 POST를 받음');
   await waitFor(async () => (await page.title()) === 'Submitted', 'A의 탭이 결과 페이지');
-  expect(await approvals(app)).toEqual([]);
+  await waitFor(async () => (await approvals(app)).length === 0, '승인 줄에서 빠짐'); // 사람 창 갱신은 짧은 시간 창으로 모여 간다(작업 20261208-approval-group)
 });
 
 test('R12: 거부하면 서버가 받지 않고, A의 탭에는 차단 오류 페이지가 뜬다', async () => {
@@ -126,7 +126,7 @@ test('R12: 브라우저가 보내는 CSP 위반 보고는 묻지 않는다 (ADR-
   expect(await approvals(app)).toEqual([]);
 });
 
-test('P1·P2·P4·P6: 승인 요청이 오면 알림을 띄우고 Dock을 튀기고 배지에 기다리는 수를 보이며, 줄에 "자동 거부"까지 남은 시간이 보인다', async () => {
+test('P1·P2·P4·P6: 승인 요청이 오면 알림을 띄우고 Dock을 튀기고 배지에 기다리는 카드 수를 보이며, 줄에 "자동 거부"까지 남은 시간이 보인다', async () => {
   await page.goto(`${server.base}/form`);
   await submit();
   const [req] = await waitFor(async () => { const l = await approvals(app); return l.length ? l : undefined; }, '승인 요청');

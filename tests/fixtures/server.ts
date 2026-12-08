@@ -92,6 +92,12 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
       case '/me': return res.end(html('Me', cookies.includes('sid=ok') ? '<p id="state">logged-in</p>' : '<p id="state">anonymous</p>'));
       case '/form': return res.end(html('Form', '<form method="post" action="/submit"><input name="a" value="1"><button id="submit">go</button></form>'));
       case '/submit': await readBody(req); return res.end(html('Submitted', 'received'));
+      case '/brokenfile': {
+        // 다운로드 도중 연결을 끊는다(끊긴 다운로드. 작업 20261208-approval-group G10)
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${url.searchParams.get('name') ?? 'broken.bin'}"`, 'content-length': '1000000' });
+        res.write(Buffer.alloc(1000, 3));
+        return setTimeout(() => res.destroy(), Number(url.searchParams.get('ms') ?? 1500));
+      }
       case '/slowfile': {
         // 응답 헤더를 늦게 보내는 다운로드(응답 전에 탭을 닫는 경우)
         return setTimeout(() => {
@@ -102,6 +108,34 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
       }
       case '/objform': return res.end(html('Object form', '<object name="o" data="about:blank" type="text/html"></object><form method="post" action="/submit" target="o"><input name="a" value="1"><button id="submit">go</button></form>'));
       case '/popupdownload': return res.end(html('Popup download', '<button id="go" onclick="const w = window.open(\'/file\'); setTimeout(() => w && w.close(), 50)">dl</button>'));
+      case '/datadl': {
+        // data: 주소 다운로드(출처가 주소에 없다. 작업 20261208-approval-group 검증 1회차)
+        const name = JSON.stringify(url.searchParams.get('name') ?? 'report.csv');
+        return res.end(html('Data download', `<button id="go" onclick="const a = document.createElement('a'); a.href = 'data:text/csv,x'; a.download = ${name.replace(/"/g, '&quot;')}; document.body.append(a); a.click()">dl</button>`));
+      }
+      case '/opaquedl': {
+        // 출처가 불투명한(sandbox) iframe n개가 같은 이름의 data: 파일을 내려받는다(시작한 출처 'null'. 검증 2회차)
+        const n = Number(url.searchParams.get('n') ?? 2);
+        const doc = `<button id=go onclick="const a = document.createElement('a'); a.href = 'data:text/csv,x'; a.download = 'report.csv'; document.body.append(a); a.click()">dl</button>`;
+        return res.end(html('Opaque download', Array.from({ length: n }, () => `<iframe sandbox="allow-scripts allow-downloads" srcdoc="${doc.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`).join('')));
+      }
+      case '/framed': {
+        // 다른 출처의 페이지를 iframe으로 품는다(광고 iframe처럼)
+        const src = url.searchParams.get('src') ?? 'about:blank';
+        return res.end(html('Framed', `<iframe id="f" src="${src.replace(/"/g, '&quot;')}"></iframe>`));
+      }
+      case '/blobdl': {
+        // 페이지가 스스로 만든 파일을 내려받는다(blob: 주소. 작업 20261208-approval-group)
+        const name = JSON.stringify(url.searchParams.get('name') ?? 'report.csv');
+        return res.end(html('Blob download', `<button id="go" onclick="const a = document.createElement('a'); a.href = window.URL.createObjectURL(new Blob(['x'], { type: 'text/csv' })); a.download = ${name.replace(/"/g, '&quot;')}; a.click()">dl</button>`));
+      }
+      case '/frames': {
+        // 보이지 않는 iframe n개로 각각 폼 제출(광고 추적 코드처럼. 작업 20261208-approval-group). to로 다른 서버에 보낼 수 있다
+        const n = Number(url.searchParams.get('n') ?? 3);
+        const to = url.searchParams.get('to') ?? '';
+        const parts = Array.from({ length: n }, (_, i) => `<iframe name="f${i}" style="display:none"></iframe><form method="post" action="${to}/submit?i=${i}" target="f${i}"><input name="a" value="${i}"></form>`);
+        return res.end(html('Frames', `${parts.join('')}<button id="submit" onclick="document.querySelectorAll('form').forEach(f => f.submit())">go</button>`));
+      }
       case '/frameform': return res.end(html('Frame form', '<iframe name="x"></iframe><form method="post" action="/submit" target="x"><input name="a" value="1"><button id="submit">go</button></form>'));
       case '/file': {
         res.setHeader('content-type', 'application/octet-stream');
