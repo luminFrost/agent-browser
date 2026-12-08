@@ -93,10 +93,12 @@ test('G4: 다른 세션, 포트만 다른 호스트로 가는 요청은 따로 �
     await pageB.goto(`${server.base}/frames?n=1`);
     await submit(pageB);
     await cards(2);
-    await page.goto(`${server.base}/frames?n=1&to=${encodeURIComponent(other.base)}`); // A가 떠나며 앞 2건은 정리된다(G7)
-    await submit();
-    const l = await waitFor(async () => { const x = await approvals(app); return x.length === 2 && x.some((c) => c.host === host(other)) ? x : undefined; }, '포트가 다른 카드');
-    expect(l.map((c) => [c.sessionId, c.host, c.count]).sort()).toEqual([[a.id, host(other), 1], [b.id, host(), 1]].sort());
+    // A의 앞 2건이 기다리는 채로(첫 탭은 그대로 둔다) A의 새 탭에서 포트만 다른 서버로 보낸다
+    const tab2 = await page.context().newPage();
+    await tab2.goto(`${server.base}/frames?n=1&to=${encodeURIComponent(other.base)}`);
+    await submit(tab2);
+    const l = await waitFor(async () => { const x = await approvals(app); return x.length === 3 ? x : undefined; }, '카드 3장');
+    expect(l.map((c) => [c.sessionId, c.host, c.count]).sort()).toEqual([[a.id, host(), 2], [a.id, host(other), 1], [b.id, host(), 1]].sort());
     expect(host(other)).not.toBe(host());
     expect((await attention()).notices, '카드가 새로 생길 때마다 알림(A 2건 묶음, B, A의 다른 포트)').toBe(3);
   } finally { await other.close(); }
