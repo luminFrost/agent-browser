@@ -126,11 +126,11 @@ export class CdpClient {
   close() { this.ws.close(); }
 }
 
-export interface ApprovalView { id: string; sessionId: string; host: string; kind: string; text: string }
+export interface ApprovalView { id: string; sessionId: string; host: string; kind: string; text: string; /** 묶인 요청 수(작업 20261208-approval-group) */ count: number }
 
 /** 사람 창 패널의 승인 요청 목록(R12·R13) */
 export async function approvals(app: RunningApp): Promise<ApprovalView[]> {
-  return evaluate<ApprovalView[]>(app, (await humanUi(app)).targetId, `[...document.querySelectorAll('#approvals .approval')].map(a => ({ id: a.dataset.id, sessionId: a.dataset.sessionId, host: a.dataset.host, kind: a.dataset.kind, text: a.textContent }))`);
+  return evaluate<ApprovalView[]>(app, (await humanUi(app)).targetId, `[...document.querySelectorAll('#approvals .approval')].map(a => ({ id: a.dataset.id, sessionId: a.dataset.sessionId, host: a.dataset.host, kind: a.dataset.kind, text: a.textContent, count: Number(a.dataset.count) }))`);
 }
 
 /** 승인 요청에 허용/거부를 누른다 */

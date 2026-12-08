@@ -114,7 +114,7 @@ export interface HumanWindowEvents {
   /** 쉬는 세션 모두 잠재우기(작업 20261203-session-sleep S6) */
   sleepIdle(): void;
   /** 사람이 승인 요청에 답했다 */
-  decide(id: string, allow: boolean): void;
+  decide(ids: string[], allow: boolean): void;
   /** 사람이 패널에서 세션 이름을 바꿨다 */
   renameSession(sessionId: string, label: string): void;
   /** 사람이 패널에서 화면 모드를 골랐다 */
@@ -623,7 +623,7 @@ export function createHumanWindow(show: boolean, events: HumanWindowEvents, foll
     switch (c.cmd) {
       case 'stopSession': return events.stopSession(c.sessionId);
       case 'sleepIdle': return events.sleepIdle();
-      case 'decide': return events.decide(c.id, c.allow);
+      case 'decide': return Array.isArray(c.ids) && c.ids.every((x) => typeof x === 'string') ? events.decide(c.ids, c.allow === true) : undefined;
       case 'view':
         // 사람이 "내 탭으로"(또는 보던 세션의 보기를 다시 눌러) 내 화면을 고르면 따라 보기를 끈다(F4)
         if (c.sessionId === null) setFollow(false);

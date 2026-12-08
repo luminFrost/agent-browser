@@ -39,7 +39,7 @@ describe('승인 요청 시간 제한·알림 (카드 20261122-approval-attentio
   });
 
   it('P1: 알림 문구에 세션 이름(없으면 id)·호스트·종류가 들어간다', () => {
-    const view: ApprovalView = { id: '1', sessionId: 's1', host: 'shop.test', kind: 'download', detail: '주문.xlsx', expiresAt: 0 };
+    const view: ApprovalView = { id: '1', sessionId: 's1', host: 'shop.test', kind: 'download', detail: '주문.xlsx', expiresAt: 0, ids: ['1'], count: 1 };
     expect(approvalNotice(view, '주문 관리')).toEqual({ title: '승인 요청 · 주문 관리', body: 'shop.test · 다운로드 (주문.xlsx)' });
     expect(approvalNotice({ ...view, kind: 'form', detail: undefined }, undefined)).toEqual({ title: '승인 요청 · s1', body: 'shop.test · 폼 제출' });
   });
@@ -50,5 +50,97 @@ describe('승인 요청 시간 제한·알림 (카드 20261122-approval-attentio
     expect(approvalTimeoutMs({ AGENT_BROWSER_APPROVAL_TIMEOUT_MS: '3000' })).toBe(3000);
     expect(approvalTimeoutMs({ AGENT_BROWSER_APPROVAL_TIMEOUT_MS: '0' })).toBe(DEFAULT_APPROVAL_TIMEOUT_MS);
     expect(approvalTimeoutMs({ AGENT_BROWSER_APPROVAL_TIMEOUT_MS: 'x' })).toBe(DEFAULT_APPROVAL_TIMEOUT_MS);
+  });
+});
+
+describe('같은 승인 요청 묶기 (작업 20261208-approval-group)', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(1_000_000); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('G1: 같은 세션·호스트·종류의 요청 3건은 카드 1장, 개수 3. 그 카드의 id들로 허용하면 3건 모두 허용', async () => {
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
+    const results = [q.ask(req, 7), q.ask(req, 7), q.ask(req, 8)];
+    const views = q.views();
+    expect(views).toHaveLength(1);
+    expect(views[0].count).toBe(3);
+    expect(views[0].ids).toHaveLength(3);
+    q.decideAll(views[0].ids, true);
+    await expect(Promise.all(results)).resolves.toEqual([true, true, true]);
+    expect(q.views()).toEqual([]);
+  });
+
+  it('G2: 거부하면 묶인 요청 모두 거부', async () => {
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
+    const results = [q.ask(req, 7), q.ask(req, 7)];
+    q.decideAll(q.views()[0].ids, false);
+    await expect(Promise.all(results)).resolves.toEqual([false, false]);
+  });
+
+  it('G3: 사람이 본 id들에만 답한다. 그 뒤에 낀 요청은 카드(1건)로 남는다', async () => {
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
+    const seen = [q.ask(req, 7), q.ask(req, 7), q.ask(req, 7)];
+    const shownIds = q.views()[0].ids;
+    const late = q.ask(req, 7);
+    expect(q.views()[0].count).toBe(4);
+    q.decideAll(shownIds, true);
+    await expect(Promise.all(seen)).resolves.toEqual([true, true, true]);
+    const rest = q.views();
+    expect(rest).toHaveLength(1);
+    expect(rest[0].count).toBe(1);
+    q.decideAll(rest[0].ids, false);
+    await expect(late).resolves.toBe(false);
+  });
+
+  it('G4: 다른 세션·호스트(포트만 달라도)·종류·파일 이름은 따로 카드', () => {
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
+    void q.ask(req, 7);
+    void q.ask({ ...req, sessionId: 's2' }, 9);
+    void q.ask({ ...req, host: 'example.test:8443' }, 7);
+    void q.ask({ ...req, kind: 'download', detail: 'a.zip' }, 7);
+    void q.ask({ ...req, kind: 'download', detail: 'b.zip' }, 7);
+    void q.ask({ ...req, kind: 'download', detail: 'a.zip' }, 7);
+    expect(q.views().map((v) => v.count)).toEqual([1, 1, 1, 2, 1]);
+  });
+
+  it('G5: 알림은 카드가 생길 때 한 번. 같은 묶음에 더 와도 다시 알리지 않는다. 카드가 사라진 뒤 새로 오면 다시 알린다', () => {
+    const added: ApprovalView[] = [];
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000, onAdded: (v) => added.push(v) });
+    void q.ask(req, 7);
+    void q.ask(req, 7);
+    void q.ask(req, 7);
+    expect(added).toHaveLength(1);
+    q.decideAll(q.views()[0].ids, false);
+    void q.ask(req, 7);
+    expect(added).toHaveLength(2);
+  });
+
+  it('G6: 시간 초과는 요청마다. 먼저 온 것이 끝나면 개수가 줄고, 카드의 남은 시간은 가장 이른 것', async () => {
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
+    const first = q.ask(req, 7);
+    vi.advanceTimersByTime(20_000);
+    void q.ask(req, 7);
+    expect(q.views()[0].expiresAt).toBe(1_000_000 + 60_000);
+    vi.advanceTimersByTime(40_000);
+    await expect(first).resolves.toBe(false);
+    expect(q.views()[0].count).toBe(1);
+    expect(q.views()[0].expiresAt).toBe(1_000_000 + 20_000 + 60_000);
+  });
+
+  it('G7: 요청을 낸 쪽이 취소하면(signal) 그 요청만 거부로 끝나고 카드 개수가 준다', async () => {
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
+    const c = new AbortController();
+    const gone = q.ask(req, 7, c.signal);
+    void q.ask(req, 7);
+    c.abort();
+    await expect(gone).resolves.toBe(false);
+    expect(q.views()[0].count).toBe(1);
+  });
+
+  it('탭 닫힘은 그 탭의 요청만 끝내고 개수가 준다', () => {
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
+    void q.ask(req, 7);
+    void q.ask(req, 8);
+    q.cancelContents(7);
+    expect(q.views()[0].count).toBe(1);
   });
 });

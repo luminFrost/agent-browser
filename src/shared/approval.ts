@@ -7,6 +7,13 @@ export interface ApprovalView {
   kind: 'form' | 'download';
   /** 다운로드면 파일 이름 */
   detail?: string;
-  /** 답이 없으면 이 시각(epoch ms)에 거부로 끝난다 */
+  /** 답이 없으면 이 시각(epoch ms)에 거부로 끝난다(묶음이면 가장 이른 것) */
   expiresAt: number;
+  /**
+   * 이 카드에 묶인 요청 id들(같은 세션·호스트·종류·상세, 작업 20261208-approval-group).
+   * 사람 창은 그린 카드의 ids로 답한다: 그린 뒤에 낀 요청은 답에 들지 않는다
+   */
+  ids: string[];
+  /** 묶인 요청 수(= ids.length) */
+  count: number;
 }

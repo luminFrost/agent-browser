@@ -19,8 +19,14 @@ export function approvalNotice(view: ApprovalView, label: string | undefined): {
   };
 }
 
+/** 요청 하나(카드에 묶이기 전) */
+type Request = Omit<ApprovalView, 'ids' | 'count'>;
+
+/** 같은 카드로 묶는 열쇠: 세션·호스트(포트 포함)·종류·상세(다운로드 파일 이름) */
+const groupKey = (r: Request) => JSON.stringify([r.sessionId, r.host, r.kind, r.detail ?? null]);
+
 interface Pending {
-  view: ApprovalView;
+  view: Request;
   /** 요청을 낸 탭(webContents id). 탭이 닫히면 취소한다 */
   contentsId: number;
   settle(allowed: boolean): void;
@@ -49,32 +55,55 @@ export class ApprovalQueue {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
   }
 
-  ask(request: Omit<ApprovalView, 'id' | 'expiresAt'>, contentsId: number): Promise<boolean> {
+  /**
+   * 사람에게 묻는다. 같은 세션·호스트·종류·상세의 요청이 이미 기다리면 그 카드에 묶이고 다시 알리지 않는다.
+   * signal이 끝나면(요청을 낸 쪽이 그 요청을 버림) 거부로 끝낸다
+   */
+  ask(request: Omit<Request, 'id' | 'expiresAt'>, contentsId: number, signal?: AbortSignal): Promise<boolean> {
     const id = String(this.nextId++);
-    const view: ApprovalView = { ...request, id, expiresAt: Date.now() + this.timeoutMs };
+    const view: Request = { ...request, id, expiresAt: Date.now() + this.timeoutMs };
+    const joins = [...this.pending.values()].some((p) => groupKey(p.view) === groupKey(view));
     return new Promise((resolve) => {
+      if (signal?.aborted) return resolve(false);
       const timer = setTimeout(() => this.decide(id, false), this.timeoutMs);
       this.pending.set(id, { view, contentsId, settle: resolve, timer });
+      signal?.addEventListener('abort', () => this.decide(id, false), { once: true });
       this.emit();
-      this.options.onAdded?.(view);
+      if (!joins) this.options.onAdded?.(this.views().find((v) => v.ids.includes(id))!);
     });
   }
 
-  decide(id: string, allowed: boolean): void {
-    const p = this.pending.get(id);
-    if (!p) return;
-    clearTimeout(p.timer);
-    this.pending.delete(id);
-    p.settle(allowed);
-    this.emit();
+  decide(id: string, allowed: boolean): void { this.decideAll([id], allowed); }
+
+  /** 사람이 카드에 답했다: 그 카드를 그릴 때의 id들에만 적용한다(없어진 id는 건너뛴다) */
+  decideAll(ids: readonly string[], allowed: boolean): void {
+    let changed = false;
+    for (const id of ids) {
+      const p = this.pending.get(id);
+      if (!p) continue;
+      clearTimeout(p.timer);
+      this.pending.delete(id);
+      p.settle(allowed);
+      changed = true;
+    }
+    if (changed) this.emit();
   }
 
   /** 탭이 닫혔다: 그 탭의 요청을 거부로 끝낸다 */
   cancelContents(contentsId: number): void {
-    for (const [id, p] of this.pending) if (p.contentsId === contentsId) this.decide(id, false);
+    this.decideAll([...this.pending].filter(([, p]) => p.contentsId === contentsId).map(([id]) => id), false);
   }
 
-  views(): ApprovalView[] { return [...this.pending.values()].map((p) => p.view); }
+  /** 카드들: 묶음마다 하나, 먼저 온 묶음부터. id는 묶음의 첫 요청 id */
+  views(): ApprovalView[] {
+    const groups = new Map<string, ApprovalView>();
+    for (const { view } of this.pending.values()) {
+      const g = groups.get(groupKey(view));
+      if (!g) groups.set(groupKey(view), { ...view, ids: [view.id], count: 1 });
+      else { g.ids.push(view.id); g.count++; g.expiresAt = Math.min(g.expiresAt, view.expiresAt); }
+    }
+    return [...groups.values()];
+  }
 
   private emit(): void { this.onChange(this.views()); }
 }

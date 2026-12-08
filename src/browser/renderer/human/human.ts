@@ -2,7 +2,7 @@
 interface HumanTabView { id: number; title: string; url: string; loading: boolean; favicon?: string }
 /** viewing이 있으면 그 세션의 탭을 보는 중이다(읽기 전용, spec-embedded-sessions) */
 interface HumanState { tabs: HumanTabView[]; activeId: number | null; canGoBack: boolean; canGoForward: boolean; viewing: string | null; viewingLabel?: string; zoom: number; permission?: { id: number; host: string; text: string }; auth?: { id: number; host: string; shownHost: string; text: string; proxy: boolean; insecure: boolean; warning?: string }; tabSwitchByHuman?: boolean }
-interface HumanApprovalView { id: string; sessionId: string; host: string; kind: 'form' | 'download'; detail?: string; expiresAt: number }
+interface HumanApprovalView { id: string; sessionId: string; host: string; kind: 'form' | 'download'; detail?: string; expiresAt: number; ids: string[]; count: number }
 /** 북마크(카드 20261125-bookmarks): 링크는 url, 폴더는 children */
 interface HumanBookmark { id: string; title: string; url?: string; icon?: string; children?: HumanBookmark[] }
 interface HumanSessionView { sessionId: string; label?: string; tabs: HumanTabView[]; activeId: number | null; asleep?: boolean; lastActivity?: number }
@@ -546,10 +546,11 @@ interface Window {
       li.dataset.sessionId = a.sessionId;
       li.dataset.host = a.host;
       li.dataset.kind = a.kind;
+      li.dataset.count = String(a.count);
       const what = document.createElement('div');
       what.className = 'what';
       const name = nameOf(a.sessionId);
-      what.textContent = `세션 ${name ? `${name} (${a.sessionId})` : a.sessionId} · ${a.host} · ${KIND_LABEL[a.kind]}${a.detail ? ` (${a.detail})` : ''}`;
+      what.textContent = `세션 ${name ? `${name} (${a.sessionId})` : a.sessionId} · ${a.host} · ${KIND_LABEL[a.kind]}${a.detail ? ` (${a.detail})` : ''}${a.count > 1 ? ` · ${a.count}건` : ''}`;
       const left = document.createElement('div');
       left.className = 'expires';
       left.textContent = untilDeny(a.expiresAt);
@@ -559,7 +560,8 @@ interface Window {
         const b = document.createElement('button');
         b.className = cls;
         b.textContent = label;
-        b.addEventListener('click', () => { b.disabled = true; api.command({ cmd: 'decide', id: a.id, allow }); });
+        // 그린 카드의 id들에만 답한다(뒤에 낀 요청은 새 카드로 남는다)
+        b.addEventListener('click', () => { b.disabled = true; api.command({ cmd: 'decide', ids: a.ids, allow }); });
         buttons.append(b);
       }
       li.append(what, left, buttons);

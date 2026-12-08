@@ -102,6 +102,13 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
       }
       case '/objform': return res.end(html('Object form', '<object name="o" data="about:blank" type="text/html"></object><form method="post" action="/submit" target="o"><input name="a" value="1"><button id="submit">go</button></form>'));
       case '/popupdownload': return res.end(html('Popup download', '<button id="go" onclick="const w = window.open(\'/file\'); setTimeout(() => w && w.close(), 50)">dl</button>'));
+      case '/frames': {
+        // 보이지 않는 iframe n개로 각각 폼 제출(광고 추적 코드처럼. 작업 20261208-approval-group). to로 다른 서버에 보낼 수 있다
+        const n = Number(url.searchParams.get('n') ?? 3);
+        const to = url.searchParams.get('to') ?? '';
+        const parts = Array.from({ length: n }, (_, i) => `<iframe name="f${i}" style="display:none"></iframe><form method="post" action="${to}/submit?i=${i}" target="f${i}"><input name="a" value="${i}"></form>`);
+        return res.end(html('Frames', `${parts.join('')}<button id="submit" onclick="document.querySelectorAll('form').forEach(f => f.submit())">go</button>`));
+      }
       case '/frameform': return res.end(html('Frame form', '<iframe name="x"></iframe><form method="post" action="/submit" target="x"><input name="a" value="1"><button id="submit">go</button></form>'));
       case '/file': {
         res.setHeader('content-type', 'application/octet-stream');
