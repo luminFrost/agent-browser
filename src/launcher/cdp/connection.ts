@@ -215,7 +215,7 @@ export class Connection {
         return;
       case 'createTarget': {
         const url = typeof params.url === 'string' && params.url ? params.url : 'about:blank';
-        if (!isAgentNavigable(url)) return this.refuse(req, '이 주소로는 이동할 수 없다(웹 주소만, ADR-0006)');
+        if (!isAgentNavigable(url)) return this.refuse(req, '이 주소로는 이동할 수 없다(웹 주소만)');
         this.scope.actions.newTab(url).then(
           (targetId) => this.reply(req, { targetId }),
           (e: unknown) => this.fail(req, `탭을 만들지 못했다: ${e instanceof Error ? e.message : String(e)}`),

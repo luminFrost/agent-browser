@@ -130,7 +130,7 @@ export function sessionLevelBlockReason(method: string, params: Record<string, u
   }
   if (method === 'Browser.getVersion') return undefined;
   if (!SESSION_ALLOWED.has(method)) return '사람 창과 공유하는 로그인·저장소나 브라우저 전체에 닿을 수 있는 명령은 쓸 수 없다(허용 목록 밖)';
-  if (method === 'Page.navigate' && !isAgentNavigable(String(params.url ?? ''))) return '이 주소로는 이동할 수 없다(웹 주소만, ADR-0006)';
+  if (method === 'Page.navigate' && !isAgentNavigable(String(params.url ?? ''))) return '이 주소로는 이동할 수 없다(웹 주소만)';
   if (method === REQUEST_CONTINUE && (params.method !== undefined || params.postData !== undefined || params.url !== undefined)) return '요청의 method·본문·주소를 바꿀 수 없다(폼 제출 관문)';
   if (method === RESPONSE_REWRITE && hasSetCookie(params)) return '응답에 Set-Cookie를 넣을 수 없다(공유 로그인 보호)';
   return undefined;
