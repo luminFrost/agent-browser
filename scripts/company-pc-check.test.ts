@@ -8,7 +8,7 @@ const ROOT = resolve(__dirname, '..');
 const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8');
 const pkg = JSON.parse(read('package.json')) as { version: string; build: { dmg: { artifactName: string } } };
 const lock = JSON.parse(read('package-lock.json')) as { version: string; packages: { '': { version: string } } };
-const CHECK = join('docs', 'verify', '20261206-company-pc-check-0.6.0.md');
+const CHECK = join('docs', 'company-pc-check.md'); // 공개 경로(공개 저장소 정리 2026-12-08)
 const check = read(CHECK);
 // 화면 글자: 사람 창 UI와 앱 메뉴·오른쪽 클릭 메뉴(메뉴 이름도 사람이 보는 글자다, 카드 20261123-update-check-now)
 const ui = read('src', 'browser', 'renderer', 'human', 'index.html') + read('src', 'browser', 'renderer', 'human', 'human.ts') + read('src', 'browser', 'appMenu.ts')
@@ -51,6 +51,6 @@ describe('회사 PC 확인표 (R1~R4)', () => {
 
   it('R4 README와 setup.md가 확인표를 가리킨다', () => {
     expect(read('README.md')).toContain(CHECK.replaceAll('\\', '/'));
-    expect(read('docs', 'setup.md')).toContain('verify/20261206-company-pc-check-0.6.0.md');
+    expect(read('docs', 'setup.md')).toContain('](company-pc-check.md)'); // setup.md 기준 상대 링크
   });
 });

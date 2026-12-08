@@ -23,3 +23,13 @@ playwright-report/
 .aif/tasks/*/analysis.json
 .aif/tasks/*/report.html
 .aif/.plugin-root
+
+# 개발 기록·규칙은 공개하지 않고 이 PC에만 둔다(공개 저장소 정리 2026-12-08).
+# 공개 docs는 설치 절차·회사 PC 확인표·README 그림뿐이다(scripts/public-files.test.ts가 지킨다)
+/.aif/
+/.claude/
+/CLAUDE.local.md
+/docs/*
+!/docs/setup.md
+!/docs/company-pc-check.md
+!/docs/images/
