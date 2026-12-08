@@ -107,6 +107,12 @@ ${tone ? "const a = new AudioContext(); const o = a.createOscillator(); const v 
         const name = JSON.stringify(url.searchParams.get('name') ?? 'report.csv');
         return res.end(html('Data download', `<button id="go" onclick="const a = document.createElement('a'); a.href = 'data:text/csv,x'; a.download = ${name.replace(/"/g, '&quot;')}; document.body.append(a); a.click()">dl</button>`));
       }
+      case '/opaquedl': {
+        // 출처가 불투명한(sandbox) iframe n개가 같은 이름의 data: 파일을 내려받는다(시작한 출처 'null'. 검증 2회차)
+        const n = Number(url.searchParams.get('n') ?? 2);
+        const doc = `<button id=go onclick="const a = document.createElement('a'); a.href = 'data:text/csv,x'; a.download = 'report.csv'; document.body.append(a); a.click()">dl</button>`;
+        return res.end(html('Opaque download', Array.from({ length: n }, () => `<iframe sandbox="allow-scripts allow-downloads" srcdoc="${doc.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`).join('')));
+      }
       case '/framed': {
         // 다른 출처의 페이지를 iframe으로 품는다(광고 iframe처럼)
         const src = url.searchParams.get('src') ?? 'about:blank';

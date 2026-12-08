@@ -18,4 +18,6 @@ export interface ApprovalView {
   ids: string[];
   /** 묶인 요청 수(= ids.length) */
   count: number;
+  /** 묶는 열쇠. 사람 창은 이것으로 같은 카드를 찾는다(열쇠를 main 한 곳에서만 만든다. 검증 2회차) */
+  key: string;
 }

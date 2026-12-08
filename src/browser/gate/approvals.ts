@@ -41,7 +41,7 @@ export function approvalNotice(view: ApprovalView, label: string | undefined): {
 }
 
 /** 요청 하나(카드에 묶이기 전) */
-type Request = Omit<ApprovalView, 'ids' | 'count'>;
+type Request = Omit<ApprovalView, 'ids' | 'count' | 'key'>;
 
 /** 같은 카드로 묶는 열쇠: 세션·프로토콜·호스트(포트 포함)·종류·상세(다운로드 파일 이름). 출처를 모르면 요청마다 따로 */
 const groupKey = (r: Request) => JSON.stringify([r.sessionId, r.scheme, r.host, r.kind, r.detail ?? null, r.host === UNKNOWN_HOST ? r.id : null]);
@@ -69,6 +69,9 @@ export interface ApprovalQueueOptions {
 export class ApprovalQueue {
   private nextId = 1;
   private readonly pending = new Map<string, Pending>();
+  /** 카드(묶음 열쇠)가 생긴 순서. 첫 요청이 끝나도 카드가 자리를 옮기지 않게(누르던 버튼이 움직이지 않게) */
+  private nextOrder = 1;
+  private readonly order = new Map<string, number>();
 
   private readonly timeoutMs: number;
 
@@ -84,6 +87,7 @@ export class ApprovalQueue {
     const id = String(this.nextId++);
     const view: Request = { ...request, id, expiresAt: Date.now() + this.timeoutMs };
     const joins = [...this.pending.values()].some((p) => groupKey(p.view) === groupKey(view));
+    if (!joins) this.order.set(groupKey(view), this.nextOrder++);
     return new Promise((resolve) => {
       if (signal?.aborted) return resolve(false);
       const timer = setTimeout(() => this.decide(id, false), this.timeoutMs);
@@ -109,17 +113,22 @@ export class ApprovalQueue {
       p.settle(allowed);
       changed = true;
     }
-    if (changed) this.emit();
+    if (!changed) return;
+    const live = new Set([...this.pending.values()].map((p) => groupKey(p.view)));
+    for (const key of this.order.keys()) if (!live.has(key)) this.order.delete(key);
+    this.emit();
   }
 
   /**
    * 사람이 카드에 답했다. 답하지 않은 요청(그린 뒤에 낀 것)이 같은 묶음에 남으면 그 카드를 다시 알린다:
    * 사람은 다 답했다고 여기고 자리를 뜰 수 있다(자체 검토 2회차 지적). 시간 초과·탭 닫힘으로 줄 때는 알리지 않는다
    */
-  answer(ids: readonly string[], allowed: boolean): void {
+  answer(ids: readonly string[], allowed: boolean, cardKey?: string): void {
+    // 누를 때 보인 요청이 그사이 모두 끝났어도 사람이 답한 카드(cardKey)는 안다(검증 2회차)
     const keys = new Set(ids.map((id) => this.pending.get(id)).filter((p) => p !== undefined).map((p) => groupKey(p.view)));
+    if (cardKey !== undefined) keys.add(cardKey);
     this.decideAll(ids, allowed);
-    for (const card of this.views()) if (keys.has(groupKey(card))) this.options.onAdded?.(card);
+    for (const card of this.views()) if (keys.has(card.key)) this.options.onAdded?.(card);
   }
 
   /** 탭이 닫혔다: 그 탭의 요청을 거부로 끝낸다 */
@@ -132,10 +141,10 @@ export class ApprovalQueue {
     const groups = new Map<string, ApprovalView>();
     for (const { view } of this.pending.values()) {
       const g = groups.get(groupKey(view));
-      if (!g) groups.set(groupKey(view), { ...view, ids: [view.id], count: 1 });
+      if (!g) groups.set(groupKey(view), { ...view, ids: [view.id], count: 1, key: groupKey(view) });
       else { g.ids.push(view.id); g.count++; g.expiresAt = Math.min(g.expiresAt, view.expiresAt); }
     }
-    return [...groups.values()];
+    return [...groups.values()].sort((a, b) => (this.order.get(a.key) ?? 0) - (this.order.get(b.key) ?? 0));
   }
 
   private emit(): void { this.onChange(this.views()); }

@@ -31,7 +31,7 @@ export type HumanCommand =
   /** 왼쪽 영역에 볼 대상: 세션 id 또는 null(내 탭) */
   | { cmd: 'view'; sessionId: string | null }
   /** 카드를 그릴 때의 요청 id들에 답한다(작업 20261208-approval-group) */
-  | { cmd: 'decide'; ids: string[]; allow: boolean }
+  | { cmd: 'decide'; ids: string[]; allow: boolean; key?: string }
   /** 사람 창 UI의 화면 크기가 바뀌었다. 창 내용 높이는 resize 이벤트 없이 바뀔 수 있다(Linux 메뉴 막대) */
   | { cmd: 'relayout' }
   /** 에이전트 따라 보기를 켜거나 끈다(카드 20261120-follow-agents) */

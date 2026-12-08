@@ -39,7 +39,7 @@ describe('승인 요청 시간 제한·알림 (카드 20261122-approval-attentio
   });
 
   it('P1: 알림 문구에 세션 이름(없으면 id)·호스트·종류가 들어간다', () => {
-    const view: ApprovalView = { id: '1', sessionId: 's1', scheme: 'https:', host: 'shop.test', kind: 'download', detail: '주문.xlsx', expiresAt: 0, ids: ['1'], count: 1 };
+    const view: ApprovalView = { id: '1', sessionId: 's1', scheme: 'https:', host: 'shop.test', kind: 'download', detail: '주문.xlsx', expiresAt: 0, ids: ['1'], count: 1, key: 'k' };
     expect(approvalNotice(view, '주문 관리')).toEqual({ title: '승인 요청 · 주문 관리', body: 'shop.test · 다운로드 (주문.xlsx)' });
     expect(approvalNotice({ ...view, kind: 'form', detail: undefined }, undefined)).toEqual({ title: '승인 요청 · s1', body: 'shop.test · 폼 제출' });
   });
@@ -144,7 +144,7 @@ describe('같은 승인 요청 묶기 (작업 20261208-approval-group)', () => {
   });
 
   it('알림 문구: 암호화하지 않는 http면 호스트 앞에 http://를 붙여 https 카드와 구별한다', () => {
-    const view: ApprovalView = { id: '1', sessionId: 's1', scheme: 'http:', host: 'shop.test', kind: 'form', expiresAt: 0, ids: ['1'], count: 1 };
+    const view: ApprovalView = { id: '1', sessionId: 's1', scheme: 'http:', host: 'shop.test', kind: 'form', expiresAt: 0, ids: ['1'], count: 1, key: 'k' };
     expect(approvalNotice(view, undefined).body).toBe('http://shop.test · 폼 제출');
     expect(approvalNotice({ ...view, scheme: 'https:' }, undefined).body).toBe('shop.test · 폼 제출');
   });
@@ -205,5 +205,46 @@ describe('승인 카드의 출처 (작업 20261208-approval-group, 자체 검토
     void q.ask(unknown, 7);
     void q.ask(unknown, 7);
     expect(q.views().map((v) => v.count)).toEqual([1, 1]);
+  });
+});
+
+describe('카드 열쇠·순서·다시 알림 (작업 20261208-approval-group 검증 2회차 지적)', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(1_000_000); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('카드마다 묶는 열쇠(key)를 함께 보낸다. 출처를 모르는 요청 두 건은 열쇠가 다르다(사람 창은 이 열쇠로 카드를 찾는다)', () => {
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
+    const unknown = { sessionId: 's1', scheme: 'data:', host: UNKNOWN_HOST, kind: 'download' as const, detail: 'report.csv' };
+    void q.ask(unknown, 7);
+    void q.ask(unknown, 7);
+    void q.ask(req, 7);
+    void q.ask(req, 7);
+    const keys = q.views().map((v) => v.key);
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  it('누를 때 보인 요청이 클릭 전에 모두 끝나도, 사람이 답한 카드(key)에 남은 요청이 있으면 다시 알린다', () => {
+    const added: ApprovalView[] = [];
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000, onAdded: (v) => added.push(v) });
+    const c = new AbortController();
+    void q.ask(req, 7, c.signal);
+    const [card] = q.views();
+    void q.ask(req, 8); // 조용히 낌
+    c.abort(); // 누를 때 보인 요청은 끝남
+    expect(added).toHaveLength(1);
+    q.answer(card.ids, true, card.key);
+    expect(added.map((v) => v.count)).toEqual([1, 1]);
+  });
+
+  it('카드 순서는 카드가 생긴 순서. 묶음의 첫 요청이 끝나도 카드가 자리를 옮기지 않는다(누르던 버튼이 움직이지 않게)', () => {
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
+    void q.ask(req, 7); // A1 (t0)
+    vi.advanceTimersByTime(10_000);
+    void q.ask({ ...req, host: 'b.test' }, 7); // B1
+    vi.advanceTimersByTime(10_000);
+    void q.ask(req, 7); // A2
+    vi.advanceTimersByTime(40_000); // A1 시간 초과
+    expect(q.views().map((v) => [v.host, v.count])).toEqual([['example.test:443', 1], ['b.test', 1]]);
   });
 });

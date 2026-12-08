@@ -687,7 +687,7 @@ app.whenReady().then(() => {
   human = createHumanWindow(showWindows, {
     stopSession: (sessionId) => send({ type: 'stopRequested', sessionId }),
     sleepIdle: () => send({ type: 'sleepRequested' }),
-    decide: (ids, allow) => approvals.answer(ids, allow),
+    decide: (ids, allow, cardKey) => approvals.answer(ids, allow, cardKey),
     renameSession: (sessionId, raw) => {
       const label = cleanLabel(raw);
       if (!(agents.has(sessionId) || sleeping.has(sessionId)) || label === undefined) return; // 빈 이름이면 그대로 둔다

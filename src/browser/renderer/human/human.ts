@@ -2,7 +2,7 @@
 interface HumanTabView { id: number; title: string; url: string; loading: boolean; favicon?: string }
 /** viewing이 있으면 그 세션의 탭을 보는 중이다(읽기 전용, spec-embedded-sessions) */
 interface HumanState { tabs: HumanTabView[]; activeId: number | null; canGoBack: boolean; canGoForward: boolean; viewing: string | null; viewingLabel?: string; zoom: number; permission?: { id: number; host: string; text: string }; auth?: { id: number; host: string; shownHost: string; text: string; proxy: boolean; insecure: boolean; warning?: string }; tabSwitchByHuman?: boolean }
-interface HumanApprovalView { id: string; sessionId: string; scheme: string; host: string; kind: 'form' | 'download'; detail?: string; expiresAt: number; ids: string[]; count: number }
+interface HumanApprovalView { id: string; sessionId: string; scheme: string; host: string; kind: 'form' | 'download'; detail?: string; expiresAt: number; ids: string[]; count: number; key: string }
 /** 북마크(카드 20261125-bookmarks): 링크는 url, 폴더는 children */
 interface HumanBookmark { id: string; title: string; url?: string; icon?: string; children?: HumanBookmark[] }
 interface HumanSessionView { sessionId: string; label?: string; tabs: HumanTabView[]; activeId: number | null; asleep?: boolean; lastActivity?: number }
@@ -542,7 +542,8 @@ interface Window {
    */
   interface CardState { view: HumanApprovalView; buttons: HTMLButtonElement[]; what: HTMLElement; left: HTMLElement; pressed?: string[]; answered: Set<string> }
   const cardStates = new Map<HTMLLIElement, CardState>();
-  const cardKey = (a: HumanApprovalView) => JSON.stringify([a.sessionId, a.scheme, a.host, a.kind, a.detail ?? null]);
+  /** 카드 열쇠는 main이 만든 것을 그대로 쓴다(따로 만들면 어긋나 유령 카드가 남는다. 검증 2회차) */
+  const cardKey = (a: HumanApprovalView) => a.key;
   const fillCard = (li: HTMLLIElement, st: CardState) => {
     const a = st.view;
     li.dataset.id = a.id;
@@ -582,7 +583,7 @@ interface Window {
         for (const id of ids) st.answered.add(id);
         // 답하지 않은 요청이 카드에 남아 있으면(그사이 보인 요청은 빠지고 새 요청만 남은 경우 등) 버튼을 잠그지 않는다
         fillCard(li, st);
-        api.command({ cmd: 'decide', ids, allow });
+        api.command({ cmd: 'decide', ids, allow, key: st.view.key });
       });
       st.buttons.push(b);
       buttons.append(b);

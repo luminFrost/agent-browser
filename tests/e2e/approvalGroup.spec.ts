@@ -168,6 +168,7 @@ test('표 1: 누르는 사이 그때 보인 요청이 모두 빠지고 새 요�
   expect(posts(), '누를 때 보지 못한 요청은 허용되지 않는다').toBe(0);
   const [rest] = await cards(1, 1);
   expect(await evaluate<boolean>(app, ui, `!document.querySelector('#approvals .approval .allow').disabled`), '버튼이 잠긴 채 남지 않는다').toBe(true);
+  expect((await attention()).notices, '답한 카드에 조용히 낀 요청이 남았으니 다시 알린다(검증 2회차)').toBe(2);
   await decide(app, rest.id, 'allow');
   await waitFor(async () => posts() === 1, '다시 눌러 허용');
 });
@@ -202,4 +203,20 @@ test('G4·표 3: 다른 사이트의 iframe이 낸 data: 다운로드는 그 ifr
     const l = await cards(2);
     expect(l.map((c) => [c.kind, c.host, c.count]).sort()).toEqual([['download', host(), 1], ['download', host(other), 1]].sort());
   } finally { await other.close(); }
+});
+
+test('표 3·G5: 출처를 모르는(sandbox iframe) 같은 이름 다운로드 2건은 따로 카드이고, 하나에 답하면 사람 창 카드 수가 배지와 같다(유령 카드 없음, 검증 2회차)', async () => {
+  await page.goto(`${server.base}/opaquedl?n=2`);
+  const frames = await waitFor(async () => { const f = page.frames().filter((x) => x !== page.mainFrame()); return f.length === 2 ? f : undefined; }, 'iframe 2개');
+  for (const f of frames) {
+    await f.waitForSelector('#go');
+    await f.evaluate(() => setTimeout(() => (document.querySelector('#go') as HTMLButtonElement).click(), 0));
+  }
+  const l = await cards(2);
+  expect(l.every((c) => c.kind === 'download' && c.host === '(알 수 없음)' && c.count === 1), '전제: 출처를 모르는 카드 2장').toBe(true);
+  await decide(app, l[0].id, 'deny');
+  await settle();
+  const after = await approvals(app);
+  expect(after.map((c) => c.id), '끝난 요청의 카드가 남지 않는다').toEqual([l[1].id]);
+  expect((await attention()).badge).toBe(after.length);
 });
