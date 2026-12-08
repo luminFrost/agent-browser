@@ -339,12 +339,15 @@ export class TabStrip {
     wc.on('will-navigate', guard);
     wc.on('will-redirect', guard);
     wc.on('will-frame-navigate', guard);
-    wc.setWindowOpenHandler(({ url }) => (!allowed(url) ? { action: 'deny' } : {
+    // 창이 이미 사라졌으면(앱을 끄는 중 등) 팝업을 열지 않는다: 사라진 창에 붙이면 메인 프로세스 예외 오류 창이 떠 앱이 끝나지 못한다(작업 20261208-popup-after-close)
+    wc.setWindowOpenHandler(({ url }) => (!allowed(url) || this.win.isDestroyed() ? { action: 'deny' } : {
       action: 'allow',
       createWindow: (options) => {
         // Electron은 opener와 이어진 webContents를 options.webContents로 넘긴다(타입 정의에는 없다)
         const opened = (options as { webContents?: Electron.WebContents }).webContents;
         const view = new WebContentsView({ webContents: opened, webPreferences: this.webPreferences() } as Electron.WebContentsViewConstructorOptions);
+        // 허용한 뒤 만들기 전에 창이 사라졌으면 붙이지 않고 그 팝업을 닫는다(createWindow는 webContents를 돌려줘야 한다)
+        if (this.win.isDestroyed()) { setImmediate(() => { if (!view.webContents.isDestroyed()) view.webContents.close(); }); return view.webContents; }
         this.adopt(view, undefined, this.options.activatePopup?.() ?? true);
         return view.webContents;
       },
