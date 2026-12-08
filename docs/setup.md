@@ -94,8 +94,8 @@ gh release view --repo luminFrost/agent-browser --json tagName,publishedAt,body 
 - 설치된 버전과 최신 태그(`v` 뺀 값)가 같으면 "최신입니다"라고 알리고 끝낸다.
 - 최신이 더 높으면 Release 노트(바뀐 내용)를 짧게 보여 주고 2-가를 그대로 다시 한다. 앱은 덮어쓰고, 로그인 정보(프로필)는 그대로 남는다. MCP 경로가 같으므로 다시 등록해도 결과는 같다. 앱이 켜져 있으면 먼저 끄라고 사람에게 부탁한다. 끝나면 Claude Code에서 `/mcp`로 다시 연결하라고 알린다.
 - `gh`가 없으면 사람에게 https://github.com/luminFrost/agent-browser/releases/latest 의 버전을 봐 달라고 부탁한다.
-- v0.2.4부터는 앱이 새 버전을 알리고 패널의 **업데이트** 버튼으로 바꿔 깐다(ADR-0010). 사람이 그 버튼을 이미 눌렀으면 위 확인만 한다.
-- 업데이트한 뒤 사람이 "확인표대로 확인하자"고 하면 [`verify/20261206-company-pc-check-0.6.0.md`](verify/20261206-company-pc-check-0.6.0.md)를 보여 주고, Claude Code가 시킬 일(세션 열기, 페이지 옮기기, 폼 제출)을 항목 순서대로 한다. 결과 칸은 사람이 본 것으로 채운다.
+- v0.2.4부터는 앱이 새 버전을 알리고 패널의 **업데이트** 버튼으로 바꿔 깐다. 사람이 그 버튼을 이미 눌렀으면 위 확인만 한다.
+- 업데이트한 뒤 사람이 "확인표대로 확인하자"고 하면 [`company-pc-check.md`](company-pc-check.md)를 보여 주고, Claude Code가 시킬 일(세션 열기, 페이지 옮기기, 폼 제출)을 항목 순서대로 한다. 결과 칸은 사람이 본 것으로 채운다.
 
 ## Release 올리기 (CI가 한다)
 
@@ -105,8 +105,8 @@ dmg는 GitHub Actions의 macOS(arm64) 러너가 만든다(`.github/workflows/rel
 2. 둘 중 하나로 실행한다.
    - 태그: `git tag v<버전> && git push origin v<버전>` (태그와 `package.json` 버전이 다르면 CI가 멈춘다)
    - 수동: GitHub의 Actions → release → Run workflow (그 버전으로 태그를 만든다)
-3. 같은 버전으로 다시 올리지 않는다. 그 버전 Release가 이미 있으면 CI가 묶기 전에 멈춘다(다시 올리면 dmg가 바뀌어 서명과 어긋난다, ADR-0013). 고칠 것이 있으면 버전을 올려 1부터 다시 한다. CI가 실패해 Release가 생기지 않았으면 같은 버전으로 다시 실행해도 된다. Release를 만들다 파일 올리기가 실패해 초안이나 dmg 없는 Release가 남았으면 CI가 "이미 있다"로 멈춘다. 그때는 Release 화면에서 dmg가 없는 것을 확인하고 `gh release delete v<버전> --repo luminFrost/agent-browser --yes`로 지운 뒤 다시 실행한다(태그는 남겨도 된다).
-4. **업데이트 서명을 덧붙인다(이 Mac에서, 사람이 한다. ADR-0013).** 앱 안 업데이트는 dmg의 서명을 확인한 뒤에만 설치한다. 서명을 덧붙이기 전에는 앱이 그 업데이트를 알리지 않는다(이미 알린 뒤 서명이 지워졌으면 눌러도 "서명이 없어 설치하지 않았습니다"). CI가 Release를 올린 뒤:
+3. 같은 버전으로 다시 올리지 않는다. 그 버전 Release가 이미 있으면 CI가 묶기 전에 멈춘다(다시 올리면 dmg가 바뀌어 서명과 어긋난다). 고칠 것이 있으면 버전을 올려 1부터 다시 한다. CI가 실패해 Release가 생기지 않았으면 같은 버전으로 다시 실행해도 된다. Release를 만들다 파일 올리기가 실패해 초안이나 dmg 없는 Release가 남았으면 CI가 "이미 있다"로 멈춘다. 그때는 Release 화면에서 dmg가 없는 것을 확인하고 `gh release delete v<버전> --repo luminFrost/agent-browser --yes`로 지운 뒤 다시 실행한다(태그는 남겨도 된다).
+4. **업데이트 서명을 덧붙인다(이 Mac에서, 사람이 한다).** 앱 안 업데이트는 dmg의 서명을 확인한 뒤에만 설치한다. 서명을 덧붙이기 전에는 앱이 그 업데이트를 알리지 않는다(이미 알린 뒤 서명이 지워졌으면 눌러도 "서명이 없어 설치하지 않았습니다"). CI가 Release를 올린 뒤:
    ```bash
    rm -rf /tmp/agent-browser-sign && mkdir -p /tmp/agent-browser-sign
    gh release download v<버전> --repo luminFrost/agent-browser --dir /tmp/agent-browser-sign -p 'Agent-Browser-*-arm64.dmg'

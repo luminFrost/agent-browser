@@ -24,10 +24,12 @@ describe('진입점·확인 명령 (Q6·Q7)', () => {
     expect(test).toMatch(/exit/);
   });
 
-  it('Q7: E2E만 도는 test:e2e가 있고, CLAUDE.md 확인 명령이 OS별 사정을 적는다', () => {
+  it('Q7: E2E만 도는 test:e2e가 있고, CLAUDE.md 확인 명령과 README 개발 절이 OS별 사정을 적는다', () => {
     expect(pkg.scripts['test:e2e']).toMatch(/npm run build && playwright test/);
-    const claude = readFileSync(join(ROOT, 'CLAUDE.md'), 'utf8');
-    expect(claude).toContain('npm run test:e2e');
-    expect(claude).toMatch(/Linux[^\n]*macOS 전용/);
+    for (const f of ['CLAUDE.md', 'README.md']) {
+      const text = readFileSync(join(ROOT, f), 'utf8');
+      expect(text, f).toContain('npm run test:e2e');
+      expect(text, f).toMatch(/Linux[^\n]*macOS 전용/);
+    }
   });
 });

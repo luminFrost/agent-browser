@@ -1,9 +1,9 @@
 # ADR-0012: 사람 녹화는 숨은 녹화기 view가 탭 캡처를 MP4로 받아 다운로드 폴더의 최종 이름 파일에 바로 이어 쓴다
-상태: 승인 · 날짜: 2026-12-01 · 작업: 20261201-recording (정본 docs/spec-recording.md)
+상태: 승인 · 날짜: 2026-12-01
 
 ## 맥락
-- 사람이 보는 내 탭의 영상·소리를 MP4로 남긴다(spec-recording R1~R6). 녹화 중 다른 탭·세션을 봐도 그 탭을 계속 찍어야 한다(R2). 이 앱은 숨긴 탭을 그리지 않는다(CLAUDE.md 함정, ADR-0009).
-- OS 창은 사람 창 하나여야 한다(spec-embedded-sessions E1, `listWindows`).
+- 사람이 보는 내 탭의 영상·소리를 MP4로 남긴다. 녹화 중 다른 탭·세션을 봐도 그 탭을 계속 찍어야 한다(R2). 이 앱은 숨긴 탭을 그리지 않는다(CLAUDE.md 함정, ADR-0009).
+- OS 창은 사람 창 하나여야 한다(`listWindows`).
 - 스파이크(2026-12-01, macOS arm64, Electron 45.3.2):
   - Q1: 탭 캡처 중인 탭은 `setVisible(false)`로 숨기거나, 다른 view로 덮거나, 창에서 떼어도 계속 그려진다. `backgroundThrottling: true`(사람 탭 설정)에서 `requestAnimationFrame`으로 그리는 페이지도 숨긴 동안 색이 매초 바뀌고 소리도 이어졌다. 따로 그리게 하는 장치가 필요 없다.
   - Q3: `before-quit`에서 종료를 잠시 막고(preventDefault) 녹화를 멈춰 마지막 조각까지 쓴 뒤 다시 `app.quit()` 하면 저장된다. 창 닫기도 같은 길로 간다. 녹화 중인 탭이 닫히면 트랙이 끝나 MediaRecorder가 스스로 멈추고 마지막 조각을 준다.

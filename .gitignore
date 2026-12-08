@@ -14,7 +14,7 @@ test-results/
 playwright-report/
 /release/
 
-# 회사 PC 설치(spec-company-setup B8): 대화 기록·판정 결과와 macOS 메타 파일은 올리지 않는다
+# 회사 PC 설치: 대화 기록·판정 결과와 macOS 메타 파일은 올리지 않는다
 .aif/tasks/
 .DS_Store
 # ai-framework
@@ -23,3 +23,13 @@ playwright-report/
 .aif/tasks/*/analysis.json
 .aif/tasks/*/report.html
 .aif/.plugin-root
+
+# 작업 기록·검증 보고·작업별 목표 문서는 공개하지 않고 이 PC에만 둔다(공개 저장소 정리 2026-12-08).
+# 공개 docs는 설치 절차·회사 PC 확인표·README 그림·설계 문서(spec.md·design.md·adr)다(scripts/public-files.test.ts가 지킨다)
+/docs/*
+!/docs/setup.md
+!/docs/company-pc-check.md
+!/docs/images/
+!/docs/spec.md
+!/docs/design.md
+!/docs/adr/
