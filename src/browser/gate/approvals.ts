@@ -108,6 +108,16 @@ export class ApprovalQueue {
     if (changed) this.emit();
   }
 
+  /**
+   * 사람이 카드에 답했다. 답하지 않은 요청(그린 뒤에 낀 것)이 같은 묶음에 남으면 그 카드를 다시 알린다:
+   * 사람은 다 답했다고 여기고 자리를 뜰 수 있다(자체 검토 2회차 지적). 시간 초과·탭 닫힘으로 줄 때는 알리지 않는다
+   */
+  answer(ids: readonly string[], allowed: boolean): void {
+    const keys = new Set(ids.map((id) => this.pending.get(id)).filter((p) => p !== undefined).map((p) => groupKey(p.view)));
+    this.decideAll(ids, allowed);
+    for (const card of this.views()) if (keys.has(groupKey(card))) this.options.onAdded?.(card);
+  }
+
   /** 탭이 닫혔다: 그 탭의 요청을 거부로 끝낸다 */
   cancelContents(contentsId: number): void {
     this.decideAll([...this.pending].filter(([, p]) => p.contentsId === contentsId).map(([id]) => id), false);

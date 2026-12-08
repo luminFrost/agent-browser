@@ -156,6 +156,23 @@ describe('같은 승인 요청 묶기 (작업 20261208-approval-group)', () => {
     expect(added.map((v) => v.host)).toEqual(['example.test:443']);
   });
 
+  it('G3: 사람이 답한 뒤(answer) 같은 묶음에 남은 요청이 있으면 그 카드를 다시 알린다. 시간 초과·탭 닫힘으로 줄 때는 알리지 않는다', () => {
+    const added: ApprovalView[] = [];
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000, onAdded: (v) => added.push(v) });
+    void q.ask(req, 7);
+    void q.ask(req, 7);
+    const shown = q.views()[0].ids;
+    void q.ask(req, 7);
+    void q.ask(req, 8);
+    expect(added).toHaveLength(1);
+    q.answer(shown, true);
+    expect(added.map((v) => v.count)).toEqual([1, 2]);
+    q.cancelContents(8);
+    expect(added).toHaveLength(2);
+    q.answer(q.views()[0].ids, false);
+    expect(added).toHaveLength(2);
+  });
+
   it('탭 닫힘은 그 탭의 요청만 끝내고 개수가 준다', () => {
     const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
     void q.ask(req, 7);

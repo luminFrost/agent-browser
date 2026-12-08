@@ -60,23 +60,27 @@ test('G2: 묶인 카드를 거부하면 서버는 하나도 받지 않는다', a
   expect(posts()).toBe(0);
 });
 
-test('G3: 카드를 그린 뒤 같은 묶음에 요청이 끼면, 그 전에 그린 카드의 허용은 그린 3건에만 적용되고 끼어든 1건은 카드로 남는다', async () => {
+test('G3: 사람이 허용을 누르기 시작한 뒤(누름) 같은 묶음에 요청이 끼면, 카드는 그 자리에서 4건으로 바뀌고 뗄 때 허용은 누를 때 보인 3건에만 간다. 끼어든 1건은 카드로 남아 다시 알린다', async () => {
   await page.goto(`${server.base}/frames?n=4`);
   // 3건만 먼저 보낸다
   await page.evaluate(() => setTimeout(() => [...document.querySelectorAll('form')].slice(0, 3).forEach((f) => (f as HTMLFormElement).submit()), 0));
   await cards(1, 3);
+  expect((await attention()).notices).toBe(1);
   const ui = (await humanUi(app)).targetId;
-  // 사람이 보고 있는 카드(3건)를 잡아 둔다
-  await evaluate(app, ui, `window.__seen = document.querySelector('#approvals .approval'); 1`);
+  // 사람이 3건 카드의 허용 버튼을 누르기 시작한다(아직 떼지 않음)
+  await evaluate(app, ui, `window.__card = document.querySelector('#approvals .approval'); window.__card.querySelector('.allow').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 1`);
   await page.evaluate(() => setTimeout(() => (document.querySelectorAll('form')[3] as HTMLFormElement).submit(), 0));
-  await cards(1, 4); // 다시 그려져 4건
-  expect(await evaluate<boolean>(app, ui, `!window.__seen.isConnected`), '전제: 잡아 둔 카드는 다시 그려져 화면에서 빠짐').toBe(true);
-  await evaluate(app, ui, `window.__seen.querySelector('.allow').click(); 1`);
-  await waitFor(async () => posts() === 3, '그린 3건만 서버에');
+  await cards(1, 4);
+  expect(await evaluate<boolean>(app, ui, `window.__card.isConnected && window.__card === document.querySelector('#approvals .approval')`), '카드를 통째로 바꾸지 않고 그 자리에서 고친다(누르던 버튼이 사라지지 않게)').toBe(true);
+  expect((await attention()).notices, '같은 묶음에 끼면 다시 알리지 않는다').toBe(1);
+  await evaluate(app, ui, `window.__card.querySelector('.allow').click(); 1`);
+  await waitFor(async () => posts() === 3, '누를 때 보인 3건만 서버에');
   const [rest] = await cards(1, 1);
   await settle();
   expect(posts()).toBe(3);
   expect(server.hits).not.toContain('POST /submit?i=3');
+  expect(await evaluate<boolean>(app, ui, `!document.querySelector('#approvals .approval .allow').disabled`), '남은 카드의 버튼은 다시 누를 수 있다').toBe(true);
+  expect((await attention()).notices, '사람이 답한 뒤 남은 카드는 다시 알린다').toBe(2);
   await decide(app, rest.id, 'deny');
   await cards(0);
   await settle();

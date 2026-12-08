@@ -536,37 +536,73 @@ interface Window {
   /** 세션 이름(패널 목록에서). 없으면 id */
   const nameOf = (sessionId: string) => lastSessions?.sessions.find((x) => x.sessionId === sessionId)?.label;
   let lastApprovals: HumanApprovalView[] = [];
+  /**
+   * 카드마다의 상태. 같은 묶음(세션·프로토콜·호스트·종류·상세)의 카드는 다시 그리지 않고 그 자리에서 글자만 고친다:
+   * 누르던 버튼이 바뀌면 누름이 사라지거나 못 본 요청까지 답하게 된다(작업 20261208-approval-group, 자체 검토 2회차)
+   */
+  interface CardState { view: HumanApprovalView; buttons: HTMLButtonElement[]; what: HTMLElement; left: HTMLElement; pressed?: string[]; answered: Set<string> }
+  const cardStates = new Map<HTMLLIElement, CardState>();
+  const cardKey = (a: HumanApprovalView) => JSON.stringify([a.sessionId, a.scheme, a.host, a.kind, a.detail ?? null]);
+  const fillCard = (li: HTMLLIElement, st: CardState) => {
+    const a = st.view;
+    li.dataset.id = a.id;
+    li.dataset.sessionId = a.sessionId;
+    li.dataset.host = a.host;
+    li.dataset.kind = a.kind;
+    li.dataset.count = String(a.count);
+    const name = nameOf(a.sessionId);
+    st.what.textContent = `세션 ${name ? `${name} (${a.sessionId})` : a.sessionId} · ${a.scheme === 'http:' ? `http://${a.host}` : a.host} · ${KIND_LABEL[a.kind]}${a.detail ? ` (${a.detail})` : ''}${a.count > 1 ? ` · ${a.count}건` : ''}`;
+    st.left.textContent = untilDeny(a.expiresAt);
+    // 이미 답한 요청만 남았으면 버튼을 잠그고, 답하지 않은 요청이 있으면(뒤에 낀 것) 다시 누를 수 있게
+    const open = a.ids.some((id) => !st.answered.has(id));
+    for (const b of st.buttons) b.disabled = !open;
+  };
+  const newCard = (a: HumanApprovalView): HTMLLIElement => {
+    const li = document.createElement('li');
+    li.className = 'approval';
+    li.dataset.key = cardKey(a);
+    const what = document.createElement('div');
+    what.className = 'what';
+    const left = document.createElement('div');
+    left.className = 'expires';
+    const buttons = document.createElement('div');
+    buttons.className = 'buttons';
+    const st: CardState = { view: a, buttons: [], what, left, answered: new Set() };
+    for (const [cls, label, allow] of [['allow', '허용', true], ['deny', '거부', false]] as const) {
+      const b = document.createElement('button');
+      b.className = cls;
+      b.textContent = label;
+      // 누르기 시작한 순간 보인 요청들을 잡아 둔다. 떼기 전에 요청이 끼어 글자가 바뀌어도 답은 그 요청들에만 간다
+      b.addEventListener('pointerdown', () => { st.pressed = [...st.view.ids]; });
+      b.addEventListener('click', () => {
+        const ids = st.pressed ?? [...st.view.ids]; // 키보드로 누르면 지금 보이는 요청들
+        st.pressed = undefined;
+        for (const id of ids) st.answered.add(id);
+        for (const x of st.buttons) x.disabled = true;
+        api.command({ cmd: 'decide', ids, allow });
+      });
+      st.buttons.push(b);
+      buttons.append(b);
+    }
+    li.append(what, left, buttons);
+    cardStates.set(li, st);
+    return li;
+  };
   const renderApprovals = () => {
     const list = lastApprovals;
     approvalsSection.hidden = list.length === 0;
-    approvalsEl.replaceChildren(...list.map((a) => {
-      const li = document.createElement('li');
-      li.className = 'approval';
-      li.dataset.id = a.id;
-      li.dataset.sessionId = a.sessionId;
-      li.dataset.host = a.host;
-      li.dataset.kind = a.kind;
-      li.dataset.count = String(a.count);
-      const what = document.createElement('div');
-      what.className = 'what';
-      const name = nameOf(a.sessionId);
-      what.textContent = `세션 ${name ? `${name} (${a.sessionId})` : a.sessionId} · ${a.scheme === 'http:' ? `http://${a.host}` : a.host} · ${KIND_LABEL[a.kind]}${a.detail ? ` (${a.detail})` : ''}${a.count > 1 ? ` · ${a.count}건` : ''}`;
-      const left = document.createElement('div');
-      left.className = 'expires';
-      left.textContent = untilDeny(a.expiresAt);
-      const buttons = document.createElement('div');
-      buttons.className = 'buttons';
-      for (const [cls, label, allow] of [['allow', '허용', true], ['deny', '거부', false]] as const) {
-        const b = document.createElement('button');
-        b.className = cls;
-        b.textContent = label;
-        // 그린 카드의 id들에만 답한다(뒤에 낀 요청은 새 카드로 남는다)
-        b.addEventListener('click', () => { b.disabled = true; api.command({ cmd: 'decide', ids: a.ids, allow }); });
-        buttons.append(b);
-      }
-      li.append(what, left, buttons);
+    const existing = new Map([...cardStates.keys()].map((li) => [li.dataset.key!, li]));
+    const lis = list.map((a) => {
+      const li = existing.get(cardKey(a)) ?? newCard(a);
+      existing.delete(cardKey(a));
+      const st = cardStates.get(li)!;
+      st.view = a;
+      fillCard(li, st);
       return li;
-    }));
+    });
+    for (const li of existing.values()) { cardStates.delete(li); li.remove(); }
+    // 순서가 같으면 DOM을 건드리지 않는다(누르던 버튼을 옮기지 않게)
+    lis.forEach((li, i) => { if (approvalsEl.children[i] !== li) approvalsEl.insertBefore(li, approvalsEl.children[i] ?? null); });
   };
   api.onApprovals((list) => {
     lastApprovals = list;
@@ -574,10 +610,6 @@ interface Window {
   });
   // 남은 시간 글자를 고친다(누르던 버튼이 사라지지 않게 글자만 바꾼다)
   setInterval(() => {
-    for (const li of approvalsEl.querySelectorAll<HTMLLIElement>('.approval')) {
-      const a = lastApprovals.find((x) => x.id === li.dataset.id);
-      const el = li.querySelector('.expires');
-      if (a && el) el.textContent = untilDeny(a.expiresAt);
-    }
+    for (const st of cardStates.values()) st.left.textContent = untilDeny(st.view.expiresAt);
   }, 15_000);
 }
