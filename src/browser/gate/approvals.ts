@@ -77,7 +77,7 @@ export class ApprovalQueue {
   }
 
   /**
-   * 사람에게 묻는다. 같은 세션·호스트·종류·상세의 요청이 이미 기다리면 그 카드에 묶이고 다시 알리지 않는다.
+   * 사람에게 묻는다. 같은 세션·프로토콜·호스트·종류·상세의 요청이 이미 기다리면 그 카드에 묶이고 다시 알리지 않는다(출처를 모르면 묶지 않는다).
    * signal이 끝나면(요청을 낸 쪽이 그 요청을 버림) 거부로 끝낸다
    */
   ask(request: Omit<Request, 'id' | 'expiresAt'>, contentsId: number, signal?: AbortSignal): Promise<boolean> {
