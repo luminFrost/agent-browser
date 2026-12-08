@@ -540,7 +540,7 @@ interface Window {
    * 카드마다의 상태. 같은 묶음(세션·프로토콜·호스트·종류·상세)의 카드는 다시 그리지 않고 그 자리에서 글자만 고친다:
    * 누르던 버튼이 바뀌면 누름이 사라지거나 못 본 요청까지 답하게 된다(작업 20261208-approval-group, 자체 검토 2회차)
    */
-  interface CardState { view: HumanApprovalView; buttons: HTMLButtonElement[]; what: HTMLElement; left: HTMLElement; pressed?: string[]; answered: Set<string> }
+  interface CardState { view: HumanApprovalView; buttons: HTMLButtonElement[]; what: HTMLElement; left: HTMLElement; pressed?: string[]; answered: Set<string>; lastClicked?: HTMLButtonElement }
   const cardStates = new Map<HTMLLIElement, CardState>();
   /** 카드 열쇠는 main이 만든 것을 그대로 쓴다(따로 만들면 어긋나 유령 카드가 남는다. 검증 2회차) */
   const cardKey = (a: HumanApprovalView) => a.key;
@@ -577,8 +577,10 @@ interface Window {
       b.addEventListener('pointerdown', () => { st.pressed = [...st.view.ids]; });
       b.addEventListener('pointercancel', () => { st.pressed = undefined; });
       b.addEventListener('click', (e) => {
-        // 더블클릭의 둘째 클릭부터는 무시한다: 첫 클릭 뒤 끼어든 요청이 남아 버튼이 풀려 있으면 둘째 누름이 그 요청까지 잡는다(검증 3회차, 사람 결정)
-        if (e.detail > 1) return;
+        // 같은 카드의 같은 버튼을 방금 누른 뒤의 둘째 클릭(더블클릭)은 무시한다: 첫 클릭 뒤 끼어든 요청이 남아 버튼이 풀려 있으면
+        // 둘째 누름이 그 요청까지 잡는다(검증 3회차). 다른 카드는 클릭 횟수가 2로 잡혀도 받는다(검증 4회차, 사람 결정)
+        if (e.detail > 1 && st.lastClicked === b) return;
+        st.lastClicked = b;
         // 키보드(Enter·Space, detail 0)는 지금 보이는 요청들. 앞서 끌어 나가 취소된 마우스 누름의 옛 목록은 쓰지 않는다(검증 1회차 지적)
         const ids = e.detail > 0 && st.pressed ? st.pressed : [...st.view.ids];
         st.pressed = undefined;

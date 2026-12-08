@@ -29,7 +29,7 @@ describe('승인 요청 시간 제한·알림 (카드 20261122-approval-attentio
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('P1: 새 요청마다 한 번 알린다(결정·취소로는 알리지 않는다)', () => {
+  it('P1: 새 카드마다 한 번 알린다(결정·취소로는 알리지 않는다)', () => {
     const added: ApprovalView[] = [];
     const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000, onAdded: (v) => added.push(v) });
     void q.ask(req, 7);

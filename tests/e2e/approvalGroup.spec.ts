@@ -237,3 +237,26 @@ test('표 1: 허용을 더블클릭하는 사이 요청이 끼어도, 둘째 클
   expect(server.hits).not.toContain('POST /submit?i=3');
   await cards(1, 1);
 });
+
+test('표 1: 카드 A를 허용한 직후 그 자리로 올라온 카드 B를 빠르게 누르면(클릭 횟수 2로 잡혀도) B에 답한다(검증 4회차)', async () => {
+  const other = await startTestServer();
+  try {
+    await page.goto(`${server.base}/frames?n=1`);
+    await submit();
+    await cards(1, 1);
+    const tab2 = await page.context().newPage();
+    await tab2.goto(`${server.base}/frames?n=1&to=${encodeURIComponent(other.base)}`);
+    await submit(tab2);
+    const [a, b] = await cards(2);
+    expect([a.host, b.host], '전제: 위가 A, 아래가 B').toEqual([host(), host(other)]);
+    const ui = (await humanUi(app)).targetId;
+    await evaluate(app, ui, `(() => { const x = document.querySelector('#approvals .approval .allow'); x.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); x.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); return 1; })()`);
+    await waitFor(async () => posts() === 1, 'A 허용');
+    const [now] = await cards(1);
+    expect(now.host, '전제: B가 A 자리로 올라옴').toBe(host(other));
+    // 같은 자리를 곧바로 다시 누름: OS는 이것을 둘째 클릭(detail 2)으로 센다
+    await evaluate(app, ui, `(() => { const x = document.querySelector('#approvals .approval .allow'); x.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); x.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })); return 1; })()`);
+    await waitFor(async () => posts(other) === 1, 'B 허용');
+    await cards(0);
+  } finally { await other.close(); }
+});
