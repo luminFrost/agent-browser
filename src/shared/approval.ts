@@ -2,6 +2,8 @@
 export interface ApprovalView {
   id: string;
   sessionId: string;
+  /** 요청이 가는 프로토콜('https:' 등). 같은 호스트라도 프로토콜이 다르면 따로 묻는다(작업 20261208-approval-group) */
+  scheme: string;
   /** 요청이 가는 호스트(host:port) */
   host: string;
   kind: 'form' | 'download';

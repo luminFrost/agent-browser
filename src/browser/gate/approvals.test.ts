@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApprovalQueue, approvalNotice, approvalTimeoutMs, DEFAULT_APPROVAL_TIMEOUT_MS } from './approvals';
 import type { ApprovalView } from '../../shared/approval';
 
-const req = { sessionId: 's1', host: 'example.test:443', kind: 'form' as const };
+const req = { sessionId: 's1', scheme: 'https:', host: 'example.test:443', kind: 'form' as const };
 
 describe('승인 요청 시간 제한·알림 (카드 20261122-approval-attention)', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(1_000_000); });
@@ -39,7 +39,7 @@ describe('승인 요청 시간 제한·알림 (카드 20261122-approval-attentio
   });
 
   it('P1: 알림 문구에 세션 이름(없으면 id)·호스트·종류가 들어간다', () => {
-    const view: ApprovalView = { id: '1', sessionId: 's1', host: 'shop.test', kind: 'download', detail: '주문.xlsx', expiresAt: 0, ids: ['1'], count: 1 };
+    const view: ApprovalView = { id: '1', sessionId: 's1', scheme: 'https:', host: 'shop.test', kind: 'download', detail: '주문.xlsx', expiresAt: 0, ids: ['1'], count: 1 };
     expect(approvalNotice(view, '주문 관리')).toEqual({ title: '승인 요청 · 주문 관리', body: 'shop.test · 다운로드 (주문.xlsx)' });
     expect(approvalNotice({ ...view, kind: 'form', detail: undefined }, undefined)).toEqual({ title: '승인 요청 · s1', body: 'shop.test · 폼 제출' });
   });
@@ -134,6 +134,26 @@ describe('같은 승인 요청 묶기 (작업 20261208-approval-group)', () => {
     c.abort();
     await expect(gone).resolves.toBe(false);
     expect(q.views()[0].count).toBe(1);
+  });
+
+  it('G4: 프로토콜만 다른 요청(같은 호스트의 http와 https)은 따로 카드(자체 검토 지적, 사람 결정 2026-12-08)', () => {
+    const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000 });
+    void q.ask({ ...req, host: 'example.test' }, 7);
+    void q.ask({ ...req, host: 'example.test', scheme: 'http:' }, 7);
+    expect(q.views().map((v) => [v.scheme, v.count])).toEqual([['https:', 1], ['http:', 1]]);
+  });
+
+  it('알림 문구: 암호화하지 않는 http면 호스트 앞에 http://를 붙여 https 카드와 구별한다', () => {
+    const view: ApprovalView = { id: '1', sessionId: 's1', scheme: 'http:', host: 'shop.test', kind: 'form', expiresAt: 0, ids: ['1'], count: 1 };
+    expect(approvalNotice(view, undefined).body).toBe('http://shop.test · 폼 제출');
+    expect(approvalNotice({ ...view, scheme: 'https:' }, undefined).body).toBe('shop.test · 폼 제출');
+  });
+
+  it('알림에 넘기는 카드는 요청이 곧바로 끝나도(onChange 안에서 결정) 비지 않는다', () => {
+    const added: ApprovalView[] = [];
+    const q: ApprovalQueue = new ApprovalQueue((v) => { if (v.length) q.decideAll(v[0].ids, false); }, { timeoutMs: 60_000, onAdded: (v) => added.push(v) });
+    void q.ask(req, 7);
+    expect(added.map((v) => v.host)).toEqual(['example.test:443']);
   });
 
   it('탭 닫힘은 그 탭의 요청만 끝내고 개수가 준다', () => {

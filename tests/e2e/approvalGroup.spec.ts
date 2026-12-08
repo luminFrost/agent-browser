@@ -37,6 +37,7 @@ test('G1·G5: 같은 호스트로 iframe 폼 제출 3건 → 카드 1장 "3건",
   const [card] = await cards(1, 3);
   expect(card).toMatchObject({ sessionId: a.id, host: host(), kind: 'form', count: 3 });
   expect(card.text).toContain('3건');
+  expect(card.text, '암호화하지 않는 http는 카드에 http://가 붙는다').toContain(`http://${host()} · 폼 제출`);
   await settle();
   expect((await approvals(app)).length, '더 기다려도 카드 1장').toBe(1);
   const att = await attention();

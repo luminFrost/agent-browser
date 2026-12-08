@@ -11,19 +11,22 @@ export function approvalTimeoutMs(env: Record<string, string | undefined>): numb
 
 const KIND_LABEL = { form: '폼 제출', download: '다운로드' } as const;
 
+/** 카드·알림에 보이는 호스트: 암호화하지 않는 http면 http://를 붙여 https 카드와 구별한다(사람 창 렌더러도 같은 규칙) */
+export const shownHost = (v: { scheme: string; host: string }) => (v.scheme === 'http:' ? `http://${v.host}` : v.host);
+
 /** 승인 요청 알림 문구: 세션 이름(없으면 id)·호스트·종류 */
 export function approvalNotice(view: ApprovalView, label: string | undefined): { title: string; body: string } {
   return {
     title: `승인 요청 · ${label ?? view.sessionId}`,
-    body: `${view.host} · ${KIND_LABEL[view.kind]}${view.detail ? ` (${view.detail})` : ''}`,
+    body: `${shownHost(view)} · ${KIND_LABEL[view.kind]}${view.detail ? ` (${view.detail})` : ''}`,
   };
 }
 
 /** 요청 하나(카드에 묶이기 전) */
 type Request = Omit<ApprovalView, 'ids' | 'count'>;
 
-/** 같은 카드로 묶는 열쇠: 세션·호스트(포트 포함)·종류·상세(다운로드 파일 이름) */
-const groupKey = (r: Request) => JSON.stringify([r.sessionId, r.host, r.kind, r.detail ?? null]);
+/** 같은 카드로 묶는 열쇠: 세션·프로토콜·호스트(포트 포함)·종류·상세(다운로드 파일 이름) */
+const groupKey = (r: Request) => JSON.stringify([r.sessionId, r.scheme, r.host, r.kind, r.detail ?? null]);
 
 interface Pending {
   view: Request;
@@ -68,8 +71,10 @@ export class ApprovalQueue {
       const timer = setTimeout(() => this.decide(id, false), this.timeoutMs);
       this.pending.set(id, { view, contentsId, settle: resolve, timer });
       signal?.addEventListener('abort', () => this.decide(id, false), { once: true });
+      // 알림에 넘길 카드는 emit 전에 만든다(onChange 안에서 이 요청이 곧바로 끝나도 비지 않게)
+      const card = joins ? undefined : this.views().find((v) => v.ids.includes(id));
       this.emit();
-      if (!joins) this.options.onAdded?.(this.views().find((v) => v.ids.includes(id))!);
+      if (card) this.options.onAdded?.(card);
     });
   }
 

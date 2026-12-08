@@ -53,7 +53,7 @@ export function installDownloadGate(session: Session, owners: DownloadOwners, qu
     const quarantined = join(options.quarantineDir, `${randomUUID()}-${name}`);
     item.setSavePath(quarantined);
     const done = finished(item);
-    const decision = queue.ask({ sessionId, host: new URL(item.getURL()).host, kind: 'download', detail: name }, contentsId as number);
+    const decision = queue.ask({ sessionId, scheme: new URL(item.getURL()).protocol, host: new URL(item.getURL()).host, kind: 'download', detail: name }, contentsId as number);
     decision.then((allowed) => { if (!allowed && item.getState() === 'progressing') item.cancel(); });
     Promise.all([decision, done]).then(([allowed, state]) => {
       try {

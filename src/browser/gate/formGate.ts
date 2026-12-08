@@ -23,7 +23,7 @@ export function installFormGate(session: Session, sessionOf: (contentsId: number
     const gone = new AbortController();
     asking.set(details.id, gone);
     queue
-      .ask({ sessionId, host: new URL(details.url).host, kind: 'form' }, details.webContentsId as number, gone.signal)
+      .ask({ sessionId, scheme: new URL(details.url).protocol, host: new URL(details.url).host, kind: 'form' }, details.webContentsId as number, gone.signal)
       .then((allowed) => { asking.delete(details.id); callback(allowed ? {} : { cancel: true }); });
   });
 }
