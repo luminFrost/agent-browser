@@ -86,11 +86,18 @@ export class TabStrip {
   private readonly onResize = () => this.layout();
   /** 최근 닫은 탭 주소(마지막이 가장 최근). 닫은 탭 다시 열기가 쓴다 */
   private readonly closedUrls: string[] = [];
+  /** 창이 닫히는 중(닫기가 막히지 않음)이거나 이 탭 묶음을 닫았다: 새 탭을 붙이지 않는다(작업 20261208-popup-after-close) */
+  private closing = false;
 
   constructor(private readonly win: BrowserWindow, private readonly options: TabStripOptions) {
     this.shown = options.shown ?? true;
     if (options.followResize !== false) win.on('resize', this.onResize);
+    // 닫기 이벤트의 다른 처리기(앱 끄기 확인)가 막았는지는 처리기가 모두 돈 뒤에 안다
+    win.on('close', (e) => queueMicrotask(() => { if (!e.defaultPrevented) this.closing = true; }));
   }
+
+  /** 새 탭을 붙이면 안 되는 때: 창이 사라졌거나 닫히는 중이거나 이 묶음을 닫았다 */
+  private refusing(): boolean { return this.closing || this.win.isDestroyed(); }
 
   /** 창 크기가 바뀌었을 때 창 주인이 부른다(followResize: false) */
   relayout(): void {
@@ -150,7 +157,7 @@ export class TabStrip {
   newTab(url?: string, at?: number): number {
     const view = new WebContentsView({ webPreferences: this.webPreferences() });
     const id = this.adopt(view, at);
-    if (url) this.navigate(url);
+    if (url && id >= 0) this.navigate(url);
     return id;
   }
 
@@ -203,7 +210,17 @@ export class TabStrip {
     return this.find(id)?.view.webContents;
   }
 
+  /**
+   * 탭으로 붙인다. 붙이면 안 되는 때(refusing)는 붙이지 않고 그 페이지를 닫은 뒤 -1을 돌려준다:
+   * 사라진 창에 붙이면 메인 프로세스 예외 오류 창이 떠 앱이 끝나지 못한다(작업 20261208-popup-after-close)
+   */
   private adopt(view: WebContentsView, at?: number, activate = true): number {
+    if (this.refusing()) {
+      const wc = view.webContents;
+      wc.setWindowOpenHandler(() => ({ action: 'deny' })); // 닫히기 전에 그 페이지가 또 연 팝업이 따로 창으로 뜨지 않게
+      setImmediate(() => { if (!wc.isDestroyed()) wc.close(); });
+      return -1;
+    }
     const tab: Tab = { id: nextTabId++, view, contentsId: view.webContents.id };
     if (at === undefined) this.tabs.push(tab);
     else this.tabs.splice(at, 0, tab);
@@ -294,6 +311,7 @@ export class TabStrip {
 
   /** 탭을 모두 닫고 창 크기 감시를 푼다(창보다 먼저 끝나는 세션 묶음이 감시를 남기지 않게) */
   destroy(): void {
+    this.closing = true; // 닫는 사이 페이지가 연 팝업을 닫힌 묶음에 붙이지 않는다
     for (const t of [...this.tabs]) this.close(t.id);
     this.win.off('resize', this.onResize);
   }
@@ -339,15 +357,14 @@ export class TabStrip {
     wc.on('will-navigate', guard);
     wc.on('will-redirect', guard);
     wc.on('will-frame-navigate', guard);
-    // 창이 이미 사라졌으면(앱을 끄는 중 등) 팝업을 열지 않는다: 사라진 창에 붙이면 메인 프로세스 예외 오류 창이 떠 앱이 끝나지 못한다(작업 20261208-popup-after-close)
-    wc.setWindowOpenHandler(({ url }) => (!allowed(url) || this.win.isDestroyed() ? { action: 'deny' } : {
+    // 창이 사라졌거나 닫히는 중이면 팝업을 열지 않는다(작업 20261208-popup-after-close)
+    wc.setWindowOpenHandler(({ url }) => (!allowed(url) || this.refusing() ? { action: 'deny' } : {
       action: 'allow',
       createWindow: (options) => {
         // Electron은 opener와 이어진 webContents를 options.webContents로 넘긴다(타입 정의에는 없다)
         const opened = (options as { webContents?: Electron.WebContents }).webContents;
         const view = new WebContentsView({ webContents: opened, webPreferences: this.webPreferences() } as Electron.WebContentsViewConstructorOptions);
-        // 허용한 뒤 만들기 전에 창이 사라졌으면 붙이지 않고 그 팝업을 닫는다(createWindow는 webContents를 돌려줘야 한다)
-        if (this.win.isDestroyed()) { setImmediate(() => { if (!view.webContents.isDestroyed()) view.webContents.close(); }); return view.webContents; }
+        // 허용한 뒤 만들기 전에 창이 사라졌으면 adopt가 붙이지 않고 닫는다(createWindow는 webContents를 돌려줘야 한다)
         this.adopt(view, undefined, this.options.activatePopup?.() ?? true);
         return view.webContents;
       },
