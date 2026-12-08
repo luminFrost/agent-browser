@@ -36,7 +36,7 @@ test('R12: 세션 A의 폼 제출은 서버에 닿기 전에 멈추고 사람 �
   await decide(app, req.id, 'allow');
   await waitFor(async () => posts() === 1, '서버가 POST를 받음');
   await waitFor(async () => (await page.title()) === 'Submitted', 'A의 탭이 결과 페이지');
-  expect(await approvals(app)).toEqual([]);
+  await waitFor(async () => (await approvals(app)).length === 0, '승인 줄에서 빠짐'); // 사람 창 갱신은 짧은 시간 창으로 모여 간다(작업 20261208-approval-group)
 });
 
 test('R12: 거부하면 서버가 받지 않고, A의 탭에는 차단 오류 페이지가 뜬다', async () => {

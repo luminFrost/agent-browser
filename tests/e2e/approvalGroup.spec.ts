@@ -261,7 +261,15 @@ test('표 1: 카드 A를 허용한 직후 그 자리로 올라온 카드 B를 �
   } finally { await other.close(); }
 });
 
-test('G10: 승인을 기다리는 다운로드가 끊기면 그 요청은 카드에서 빠지고 배지가 준다. 같은 카드의 다른 요청은 남는다', async () => {
+test('G10: 승인을 기다리는 다운로드가 끊긴 채 기다리는 시간이 지나면 그 요청은 카드에서 빠지고 배지가 준다. 같은 카드의 다른 요청은 남는다', async () => {
+  // 끊긴 뒤 기다리는 시간을 시험용으로 줄여 다시 띄운다(기본 5초)
+  for (const b of browsers.splice(0)) await b.close().catch(() => undefined);
+  await app.stop();
+  process.env.AGENT_BROWSER_DOWNLOAD_INTERRUPT_GRACE_MS = '1000';
+  app = await launch();
+  delete process.env.AGENT_BROWSER_DOWNLOAD_INTERRUPT_GRACE_MS;
+  a = await createSession(app);
+  page = await pageOf(a);
   await page.goto(`${server.base}/a`);
   // 같은 이름 같은 사이트: 하나는 끝까지 받는 것, 하나는 도중에 끊기는 것
   await page.evaluate(() => { setTimeout(() => { location.href = '/brokenfile?name=data.bin&ms=1500'; }, 0); });
@@ -271,8 +279,11 @@ test('G10: 승인을 기다리는 다운로드가 끊기면 그 요청은 카드
   await tab2.evaluate(() => { setTimeout(() => { location.href = '/file'; }, 0); });
   const [card] = await cards(1, 2);
   expect(card.kind).toBe('download');
-  await waitFor(async () => { const l = await approvals(app); return l.length === 1 && l[0].count === 1 ? l : undefined; }, '끊긴 다운로드가 빠져 1건');
+  await waitFor(async () => { const l = await approvals(app); return l.length === 1 && l[0].count === 1 ? l : undefined; }, '끊긴 다운로드가 빠져 1건', 15_000);
   expect((await attention()).badge).toBe(1);
+  // 남은 하나도 거부하면 배지가 0으로 준다
+  await decide(app, (await approvals(app))[0].id, 'deny');
+  await waitFor(async () => (await attention()).badge === 0, '배지 0');
 });
 
 test('G11: 세션 이름을 바꾸면 이미 떠 있는 그 세션의 승인 카드 글자가 바로 새 이름이 된다', async () => {
@@ -287,4 +298,14 @@ test('G11: 세션 이름을 바꾸면 이미 떠 있는 그 세션의 승인 카
   await waitFor(async () => (await approvals(app))[0]?.text.includes('결제 점검') || undefined, '카드에 새 이름');
   expect(await evaluate<boolean>(app, ui, `window.__card === document.querySelector('#approvals .approval')`), '카드를 새로 만들지 않는다').toBe(true);
   expect((await approvals(app))[0].id).toBe(card.id);
+});
+
+test('G12: 실제 앱에서 iframe 폼 제출 300건이 한꺼번에 몰려도 사람 창 갱신은 몇 번뿐이다(요청마다 보내지 않는다, 검증 6회차)', async () => {
+  await page.goto(`${server.base}/frames?n=300`);
+  const before = (await attention()).approvalUpdates;
+  await submit();
+  await cards(1, 300);
+  await settle();
+  const updates = (await attention()).approvalUpdates - before;
+  expect(updates, `갱신 ${updates}번`).toBeLessThanOrEqual(30);
 });

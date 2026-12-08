@@ -34,7 +34,9 @@ describe('승인 요청 시간 제한·알림 (카드 20261122-approval-attentio
     const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000, onAdded: (v) => added.push(v) });
     void q.ask(req, 7);
     void q.ask({ ...req, kind: 'download', detail: 'a.zip' }, 8);
+    q.flush(); // 사람 창 갱신 뒤에 알린다
     q.cancelContents(7);
+    q.flush();
     expect(added.map((v) => v.kind)).toEqual(['form', 'download']);
   });
 
@@ -106,11 +108,14 @@ describe('같은 승인 요청 묶기 (작업 20261208-approval-group)', () => {
     const added: ApprovalView[] = [];
     const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000, onAdded: (v) => added.push(v) });
     void q.ask(req, 7);
+    q.flush();
     void q.ask(req, 7);
     void q.ask(req, 7);
+    q.flush();
     expect(added).toHaveLength(1);
     q.decideAll(q.views()[0].ids, false);
     void q.ask(req, 7);
+    q.flush();
     expect(added).toHaveLength(2);
   });
 
@@ -149,11 +154,12 @@ describe('같은 승인 요청 묶기 (작업 20261208-approval-group)', () => {
     expect(approvalNotice({ ...view, scheme: 'https:' }, undefined).body).toBe('shop.test · 폼 제출');
   });
 
-  it('알림에 넘기는 카드는 요청이 곧바로 끝나도(onChange 안에서 결정) 비지 않는다', () => {
+  it('알림 전에 요청이 끝나면(onChange 안에서 결정) 빈 카드로 알리거나 멈추지 않고 알리지 않는다', () => {
     const added: ApprovalView[] = [];
     const q: ApprovalQueue = new ApprovalQueue((v) => { if (v.length) q.decideAll(v[0].ids, false); }, { timeoutMs: 60_000, onAdded: (v) => added.push(v) });
     void q.ask(req, 7);
-    expect(added.map((v) => v.host)).toEqual(['example.test:443']);
+    expect(() => q.flush()).not.toThrow();
+    expect(added).toEqual([]);
   });
 
   it('G3: 사람이 답한 뒤(answer) 같은 묶음에 남은 요청이 있으면 그 카드를 다시 알린다. 시간 초과·탭 닫힘으로 줄 때는 알리지 않는다', () => {
@@ -161,15 +167,20 @@ describe('같은 승인 요청 묶기 (작업 20261208-approval-group)', () => {
     const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000, onAdded: (v) => added.push(v) });
     void q.ask(req, 7);
     void q.ask(req, 7);
+    q.flush();
     const shown = q.views()[0].ids;
     void q.ask(req, 7);
     void q.ask(req, 8);
+    q.flush();
     expect(added).toHaveLength(1);
     q.answer(shown, true);
-    expect(added.map((v) => v.count)).toEqual([1, 2]);
+    q.flush();
+    expect(added.map((v) => v.count)).toEqual([2, 2]);
     q.cancelContents(8);
+    q.flush();
     expect(added).toHaveLength(2);
     q.answer(q.views()[0].ids, false);
+    q.flush();
     expect(added).toHaveLength(2);
   });
 
@@ -229,11 +240,14 @@ describe('카드 열쇠·순서·다시 알림 (작업 20261208-approval-group �
     const q = new ApprovalQueue(() => undefined, { timeoutMs: 60_000, onAdded: (v) => added.push(v) });
     const c = new AbortController();
     void q.ask(req, 7, c.signal);
+    q.flush();
     const [card] = q.views();
     void q.ask(req, 8); // 조용히 낌
     c.abort(); // 누를 때 보인 요청은 끝남
+    q.flush();
     expect(added).toHaveLength(1);
     q.answer(card.ids, true, card.key);
+    q.flush();
     expect(added.map((v) => v.count)).toEqual([1, 1]);
   });
 
@@ -279,12 +293,37 @@ describe('많은 요청 (작업 20261208-approval-group G12, 사람 지시)', ()
     const changes: ApprovalView[][] = [];
     const q = new ApprovalQueue((v) => changes.push(v), { timeoutMs: 60_000 });
     for (let i = 0; i < 1000; i++) void q.ask(req, 7);
-    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 120));
     expect(changes).toHaveLength(1);
     expect(changes[0][0].count).toBe(1000);
     q.answer(q.views()[0].ids, true);
-    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 120));
     expect(changes).toHaveLength(2);
     expect(changes[1]).toEqual([]);
+  });
+});
+
+describe('많은 요청이 하나씩 따로 들어올 때 (작업 20261208-approval-group 검증 6회차)', () => {
+  it('G12: 요청 2000건이 이벤트마다 따로(매번 다른 차례) 들어와도 사람 창 갱신은 짧은 시간 창으로 모여 몇 번뿐이고, 보내는 양도 요청 수에 비례한다', async () => {
+    let calls = 0;
+    let sentIds = 0;
+    const q = new ApprovalQueue((v) => { calls++; sentIds += v.reduce((n, c) => n + c.ids.length, 0); }, { timeoutMs: 60_000, coalesceMs: 50 });
+    for (let i = 0; i < 2000; i++) {
+      void q.ask(req, 7);
+      await new Promise((r) => setImmediate(r)); // webRequest 콜백처럼 요청마다 다른 차례
+    }
+    await new Promise((r) => setTimeout(r, 120));
+    expect(calls, `갱신 ${calls}번`).toBeLessThanOrEqual(20);
+    expect(sentIds, `보낸 id ${sentIds}개`).toBeLessThanOrEqual(20 * 2000);
+    q.decideAll(q.views()[0].ids, false);
+  });
+
+  it('G12·G5: 새 카드 알림(onAdded)은 그 카드가 사람 창에 간 갱신(onChange) 뒤에 간다', async () => {
+    const order: string[] = [];
+    const q = new ApprovalQueue((v) => order.push(`change:${v.length}`), { timeoutMs: 60_000, coalesceMs: 10, onAdded: () => order.push('added') });
+    void q.ask(req, 7);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(order).toEqual(['change:1', 'added']);
+    q.decideAll(q.views()[0].ids, false);
   });
 });

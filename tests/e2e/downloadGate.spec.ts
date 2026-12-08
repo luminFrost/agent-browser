@@ -39,7 +39,7 @@ test('R13: 세션 A의 다운로드는 사람 창에서 허용해야 다운로�
   await waitFor(async () => files().includes('data.bin'), '다운로드 폴더에 저장');
   expect(statSync(join(downloads, 'data.bin')).size).toBe(200_000);
   await waitFor(async () => quarantine().length === 0, '격리 폴더 비움');
-  expect(await approvals(app)).toEqual([]);
+  await waitFor(async () => (await approvals(app)).length === 0, '승인 줄에서 빠짐'); // 사람 창 갱신은 짧은 시간 창으로 모여 간다(작업 20261208-approval-group)
 });
 
 test('R13: 거부하면 파일이 생기지 않는다 (다운로드 폴더에도, 격리 폴더에도)', async () => {

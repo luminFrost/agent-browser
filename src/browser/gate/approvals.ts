@@ -60,27 +60,36 @@ interface Pending {
 export interface ApprovalQueueOptions {
   /** 답이 없을 때 거부로 끝내기까지 시간(기본 DEFAULT_APPROVAL_TIMEOUT_MS) */
   timeoutMs?: number;
-  /** 새 카드가 생겼거나, 사람이 답한 뒤 같은 카드에 남은 요청이 있다(알림·따라 보기. 배지는 onChange가 맡는다) */
+  /** 새 카드가 생겼거나, 사람이 답한 뒤 같은 카드에 남은 요청이 있다(알림·따라 보기. 배지는 onChange가 맡는다). 그 카드가 사람 창에 간 갱신 뒤에 부른다 */
   onAdded?(view: ApprovalView): void;
+  /** 사람 창 갱신을 모으는 시간 창(밀리초, 기본 APPROVAL_COALESCE_MS). 요청은 이벤트마다 따로 오므로 같은 차례가 아니라 시간으로 모은다 */
+  coalesceMs?: number;
 }
+
+/** 사람 창 갱신을 모으는 기본 시간 창: 사람이 느끼지 못할 만큼 짧고, 몰린 요청을 한 번에 보낼 만큼 길게(작업 20261208-approval-group 검증 6회차) */
+export const APPROVAL_COALESCE_MS = 50;
 
 /**
  * 사람 창에 띄우는 승인 요청 줄. 결정·취소되면 줄에서 빠진다.
  * 취소(세션 멈춤, 탭 닫힘)와 시간 초과는 거부와 같다.
  * 요청이 수천 건 몰려도 느려지지 않게(작업 20261208-approval-group G12) 요청 하나를 받거나 끝낼 때 전체를 훑지 않고,
- * 사람 창 갱신(onChange)은 한꺼번에 몰린 변화를 모아 한 번만 보낸다
+ * 사람 창 갱신(onChange)은 짧은 시간 창 동안 몰린 변화를 모아 한 번만 보내고, 알림(onAdded)은 그 갱신 뒤에 보낸다
  */
 export class ApprovalQueue {
   private nextId = 1;
   private readonly pending = new Map<string, Pending>();
   /** 묶음 열쇠 → 그 묶음의 요청 id들. Map은 넣은 순서를 지키고 빈 묶음은 지우므로 카드가 생긴 순서가 된다(누르던 버튼이 움직이지 않게) */
   private readonly groups = new Map<string, Set<string>>();
-  private emitQueued = false;
+  private flushTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 다음 갱신 뒤에 알릴 카드(묶음 열쇠). 그때 카드가 없으면(그새 끝남) 알리지 않는다 */
+  private readonly toAnnounce = new Set<string>();
 
   private readonly timeoutMs: number;
+  private readonly coalesceMs: number;
 
   constructor(private readonly onChange: (views: ApprovalView[]) => void, private readonly options: ApprovalQueueOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
+    this.coalesceMs = options.coalesceMs ?? APPROVAL_COALESCE_MS;
   }
 
   /**
@@ -100,8 +109,8 @@ export class ApprovalQueue {
       const timer = setTimeout(() => this.decide(id, false), this.timeoutMs);
       this.pending.set(id, { view, key, contentsId, settle: resolve, timer });
       signal?.addEventListener('abort', () => this.decide(id, false), { once: true });
+      if (!joins) this.toAnnounce.add(key);
       this.emit();
-      if (!joins) this.options.onAdded?.(this.card(key)!);
     });
   }
 
@@ -134,7 +143,8 @@ export class ApprovalQueue {
     for (const id of ids) { const p = this.pending.get(id); if (p) keys.add(p.key); }
     if (cardKey !== undefined) keys.add(cardKey);
     this.decideAll(ids, allowed);
-    for (const key of keys) { const card = this.card(key); if (card) this.options.onAdded?.(card); }
+    for (const key of keys) if (this.groups.has(key)) this.toAnnounce.add(key);
+    this.emit();
   }
 
   /** 탭이 닫혔다: 그 탭의 요청을 거부로 끝낸다 */
@@ -156,10 +166,18 @@ export class ApprovalQueue {
     return { ...first, ids, count: ids.length, key };
   }
 
-  /** 사람 창 갱신은 같은 차례에 몰린 변화를 모아 한 번만 보낸다(마이크로태스크) */
+  /** 모아 둔 갱신을 지금 보낸다: 사람 창에 카드 목록을 보내고, 그 뒤에 새 카드·남은 카드를 알린다 */
+  flush(): void {
+    if (this.flushTimer !== undefined) { clearTimeout(this.flushTimer); this.flushTimer = undefined; }
+    this.onChange(this.views());
+    const keys = [...this.toAnnounce];
+    this.toAnnounce.clear();
+    for (const key of keys) { const card = this.card(key); if (card) this.options.onAdded?.(card); }
+  }
+
+  /** 사람 창 갱신은 짧은 시간 창 동안 몰린 변화를 모아 한 번만 보낸다(요청은 이벤트마다 따로 오므로 시간으로 모은다) */
   private emit(): void {
-    if (this.emitQueued) return;
-    this.emitQueued = true;
-    queueMicrotask(() => { this.emitQueued = false; this.onChange(this.views()); });
+    if (this.flushTimer !== undefined) return;
+    this.flushTimer = setTimeout(() => { this.flushTimer = undefined; this.flush(); }, this.coalesceMs);
   }
 }
