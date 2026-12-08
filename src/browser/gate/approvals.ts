@@ -102,7 +102,7 @@ export class ApprovalQueue {
 
   decide(id: string, allowed: boolean): void { this.decideAll([id], allowed); }
 
-  /** 사람이 카드에 답했다: 그 카드를 그릴 때의 id들에만 적용한다(없어진 id는 건너뛴다) */
+  /** 주어진 id들만 결정한다(없어진 id는 건너뛴다). 사람 창은 사람에게 보인 id를 보낸다: 마우스는 누르기 시작한 순간, 키보드는 누른 순간 */
   decideAll(ids: readonly string[], allowed: boolean): void {
     let changed = false;
     for (const id of ids) {
