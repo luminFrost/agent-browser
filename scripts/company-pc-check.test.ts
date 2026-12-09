@@ -16,14 +16,14 @@ const ui = read('src', 'browser', 'renderer', 'human', 'index.html') + read('src
 
 describe('회사 PC 확인표 (R1~R4)', () => {
   it('R1 package.json과 lock의 버전이 같고, 확인표가 그 버전을 확인한다', () => {
-    expect(pkg.version).toBe('0.6.0');
+    expect(pkg.version).toBe('0.7.0');
     expect(lock.version).toBe(pkg.version);
     expect(lock.packages[''].version).toBe(pkg.version);
     expect(check).toContain(`\`${pkg.version}\``);
   });
 
   it('R2 확인할 항목을 모두 다룬다', () => {
-    for (const heading of ['설치·업데이트', 'MCP 연결', '세션 이름', '여러 세션의 탭', '따라 보기', '최소화·Cmd+H', '다른 앱 포커스', '앞 창', '승인 알림', '자동 거부', 'v0.3.0에서 바뀐 것', 'v0.4.0에서 바뀐 것', 'v0.5.0에서 바뀐 것', 'v0.6.0에서 바뀐 것']) {
+    for (const heading of ['설치·업데이트', 'MCP 연결', '세션 이름', '여러 세션의 탭', '따라 보기', '최소화·Cmd+H', '다른 앱 포커스', '앞 창', '승인 알림', '자동 거부', 'v0.3.0에서 바뀐 것', 'v0.4.0에서 바뀐 것', 'v0.5.0에서 바뀐 것', 'v0.6.0에서 바뀐 것', 'v0.7.0에서 바뀐 것']) {
       expect(check, heading).toMatch(new RegExp(`^## \\d+\\. ${heading.replace(/[+.]/g, '\\$&')}`, 'm'));
     }
     expect(check).toMatch(/\| 결과 \|/);
