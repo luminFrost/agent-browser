@@ -28,6 +28,7 @@ playwright-report/
 # 공개 docs는 설치 절차·회사 PC 확인표·README 그림·설계 문서(spec.md·design.md·adr)다(scripts/public-files.test.ts가 지킨다)
 /docs/*
 !/docs/setup.md
+!/docs/release.md
 !/docs/company-pc-check.md
 !/docs/images/
 !/docs/spec.md

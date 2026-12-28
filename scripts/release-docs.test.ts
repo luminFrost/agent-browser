@@ -8,6 +8,7 @@ import { signatureAssetName } from '../src/browser/update';
 const ROOT = resolve(__dirname, '..');
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string; build: { dmg: { artifactName: string } } };
 const setup = readFileSync(join(ROOT, 'docs', 'setup.md'), 'utf8');
+const release = readFileSync(join(ROOT, 'docs', 'release.md'), 'utf8'); // setup.md에서 나눈 Release 올리기 절차
 const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
 const workflow = readFileSync(join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
 const installer = readFileSync(join(ROOT, 'scripts', 'install-mac.sh'), 'utf8');
@@ -50,8 +51,9 @@ describe('Release 절차와 산출물 이름 (B6)', () => {
   });
 
   it('Release 올리기는 이번 버전의 dmg 하나만 올린다(release/에 쌓인 옛 dmg 제외)', () => {
-    const upload = setup.slice(setup.indexOf('## Release 올리기'));
-    expect(upload).not.toMatch(/release\/[^\n]*\*[^\n]*\.dmg/);
+    expect(setup).toContain('](release.md)');
+    expect(release).toContain('gh release upload');
+    expect(release).not.toMatch(/release\/[^\n]*\*[^\n]*\.dmg/);
     expect(workflow).not.toMatch(/release\/[^\n]*\*[^\n]*\.dmg/);
   });
 });
@@ -119,7 +121,7 @@ describe('소스 없이 dmg로 설치 (카드 20261119-release-ci)', () => {
 
 // 작업 20261202-hardening H6: 업데이트 서명 절차(ADR-0013). 문서의 서명 파일 이름이 앱이 찾는 이름과 같아야 한다(I-016)
 describe('업데이트 서명 절차 (H6)', () => {
-  const section = setup.slice(setup.indexOf('## Release 올리기'), setup.indexOf('## 쓸 때'));
+  const section = release;
   const sigName = signatureAssetName(pkg.version);
 
   it('키 만들기(한 번)·서명·서명 파일 올리기 명령이 Release 절차에 있고, 서명 파일 이름이 앱이 찾는 이름(<dmg>.sig)과 같다', () => {
