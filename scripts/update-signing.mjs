@@ -48,7 +48,7 @@ if (command === 'keygen') {
 } else if (command === 'sign') {
   const dmg = args[1];
   if (!dmg || dmg.startsWith('--') || !existsSync(dmg)) fail(`서명할 dmg가 없다: ${dmg ?? '(없음)'}`);
-  if (!expectedSha256 || !/^[0-9a-f]{64}$/.test(expectedSha256)) fail('--sha256 <CI 실행 기록의 dmg SHA-256>이 필요하다(docs/setup.md Release 4)');
+  if (!expectedSha256 || !/^[0-9a-f]{64}$/.test(expectedSha256)) fail('--sha256 <CI 실행 기록의 dmg SHA-256>이 필요하다(docs/release.md 3)');
   const version = DMG_NAME.exec(dmg)?.[1];
   if (!version) fail(`dmg 이름에서 버전을 읽지 못했다(Agent-Browser-<버전>-arm64.dmg여야 한다): ${dmg}`);
   const key = readPrivateKey();
