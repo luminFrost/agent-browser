@@ -162,9 +162,11 @@ test('S4: 잠든 뒤 붙이기 명령의 MCP 도구를 다시 부르면 /mcp 다
   const proc: ChildProcess = spawn(process.execPath, [CLI], { env, stdio: ['pipe', 'pipe', 'ignore'] });
   cleanups.push(() => proc.kill('SIGKILL'));
   const mcp = await McpClient.over(proc);
-  const id = await waitFor(async () => (await listed())[0], '붙이기 세션');
-  expect((await row(id))?.asleep, 'MCP를 켜기만 하면 잠든 채').toBe(true);
+  await mcp.rpc('tools/list', {});
+  expect(await listed(), 'MCP를 켜기만 하면 세션을 열지 않는다(ADR-0015)').toEqual([]);
   expect(await mcp.tool('list_pages')).toContain('about:blank');
+  const [id] = await listed();
+  expect(id).toBeDefined();
   await waitAsleep(id, false);
   await waitAsleep(id, true); // 기준 시간 동안 도구를 부르지 않음
   const pageId = Number(/(\d+):/.exec(await mcp.tool('list_pages'))?.[1]);

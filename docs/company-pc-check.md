@@ -4,7 +4,7 @@ Mac에서 해 보고 결과에 OK / 안 됨 / 모름을 적는다. 안 되면 �
 ## 1. 설치·업데이트
 `Agent-Browser-0.7.0-arm64.dmg`, 로그인 유지
 ## 2. MCP 연결
-`claude mcp list`가 Connected, 꺼진 앱이 저절로 켜짐
+앱을 끄고 `claude mcp list`가 Connected인데 앱은 안 켜짐, 브라우저 도구를 처음 쓸 때 켜짐
 ## 3. 세션 이름
 폴더 이름, `AGENT_BROWSER_LABEL`
 ## 4. 여러 세션의 탭

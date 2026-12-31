@@ -1,6 +1,6 @@
 // 붙이기 명령(spec-claude-attach). Claude Code가 MCP stdio 서버로 띄운다:
 //   claude mcp add agent-browser -- "/Applications/Agent Browser.app/Contents/Resources/agent-browser-mcp"
-// 켜진 앱에 붙잡은 세션(사람 창 안의 세션 탭 묶음 1개)을 열고, 함께 넣은 chrome-devtools-mcp를 그 세션에 붙여 stdio를 넘긴다.
+// 도구를 처음 쓸 때(ADR-0015) 켜진 앱에 붙잡은 세션(사람 창 안의 세션 탭 묶음 1개)을 열고, 함께 넣은 chrome-devtools-mcp를 그 세션에 붙여 stdio를 넘긴다.
 // 이 프로세스가 어떻게 끝나든 붙잡은 연결이 끊겨 런처가 그 세션을 끝낸다(A3).
 // 묶은 앱에서는 앱 실행 파일을 Node 모드(ELECTRON_RUN_AS_NODE)로 돌린다. 시스템 Node가 필요 없다(A6).
 import { spawn } from 'node:child_process';
@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { CONTROL_FILE_NAME } from '../shared/constants';
 import { parseCliArgs } from '../launcher/cliArgs';
 import { connect, initializeId, mcpArgs, sessionLabel, withGuide, type ControlInfo, type HeldSession } from './attach';
+import { Relay, type RelayChild } from './relay';
 
 /** stdin이 닫힌 뒤 chrome-devtools-mcp가 스스로 끝나기를 기다리는 시간 */
 const CHILD_EXIT_GRACE_MS = 2_000;
@@ -95,50 +96,62 @@ function lines(stream: NodeJS.ReadableStream, onLine: (line: string) => void, on
   });
 }
 
-async function main(): Promise<void> {
-  const { profile } = parseCliArgs([], process.env);
-  const controlFile = join(profile, CONTROL_FILE_NAME);
-  const held = await connect({
-    readControl: () => readControl(controlFile),
-    openSession,
-    startApp,
-    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-    now: Date.now,
-  });
-
-  const child = spawn(process.execPath, [mcpBin(), ...mcpArgs(held.browserUrl)], {
+/** 함께 넣은 chrome-devtools-mcp를 이 주소로 띄운다 */
+function startMcp(browserUrl: string, onLine: (line: string) => void, onExit: (code: number) => void): RelayChild {
+  const child = spawn(process.execPath, [mcpBin(), ...mcpArgs(browserUrl)], {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   child.stdin.on('error', () => undefined); // 자식이 먼저 끝나면 쓰기가 실패할 수 있다
+  lines(child.stdout, onLine, () => undefined);
+  child.on('exit', (code, signal) => onExit(code ?? (signal ? 1 : 0)));
+  return {
+    send: (line) => { child.stdin.write(`${line}\n`); },
+    end: () => { child.stdin.end(); },
+    kill: (signal) => { child.kill(signal); },
+  };
+}
+
+function main(): void {
+  const { profile } = parseCliArgs([], process.env);
+  const controlFile = join(profile, CONTROL_FILE_NAME);
   // MCP stdio는 줄마다 JSON 하나다. 들어가는 initialize 요청의 id를 기억했다가
   // 나오는 그 응답에 쓸 때 알 것을 덧붙인다(spec-company-setup B5). 나머지는 그대로 넘긴다
   const initIds = new Set<number | string>();
+  // 앱에는 도구를 처음 쓸 때 붙는다. 대화를 시작한 것만으로 앱을 켜지 않는다(ADR-0015)
+  const relay = new Relay({
+    start: startMcp,
+    connect: async () => {
+      const held = await connect({
+        readControl: () => readControl(controlFile),
+        openSession,
+        startApp,
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+        now: Date.now,
+      });
+      // 런처 쪽에서 끊었다(사람이 패널에서 멈춤·앱 종료) → 더 할 일이 없다
+      held.closed.then(() => {
+        process.stderr.write('agent-browser: 세션이 닫혔다(사람이 패널에서 멈췄거나 앱이 끝났다)\n');
+        relay.stop('SIGTERM');
+      }).catch(() => undefined);
+      return held;
+    },
+    toClient: (line) => { process.stdout.write(`${withGuide(line, initIds)}\n`); },
+    onExit: (code) => process.exit(code), // 붙잡은 연결도 함께 끊겨 런처가 세션을 끝낸다(A3)
+  });
   lines(process.stdin, (line) => {
     const id = initializeId(line);
     if (id !== undefined) initIds.add(id);
-    child.stdin.write(`${line}\n`);
-  }, () => child.stdin.end());
-  lines(child.stdout, (line) => { process.stdout.write(`${withGuide(line, initIds)}\n`); }, () => undefined);
+    relay.fromClient(line);
+  }, () => relay.end());
   // Claude Code가 stdin을 닫으면(가) 자식에게도 닫고, 스스로 끝나지 않으면 끝낸다
-  process.stdin.on('end', () => setTimeout(() => child.kill('SIGTERM'), CHILD_EXIT_GRACE_MS).unref());
-  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
-    process.on(sig, () => { held.close(); child.kill(sig); });
-  }
-  // 런처 쪽에서 끊었다(사람이 패널에서 멈춤·앱 종료) → 더 할 일이 없다
-  held.closed.then(() => {
-    if (child.exitCode === null) {
-      process.stderr.write('agent-browser: 세션이 닫혔다(사람이 패널에서 멈췄거나 앱이 끝났다)\n');
-      child.kill('SIGTERM');
-    }
-  }).catch(() => undefined);
-  child.on('exit', (code, signal) => {
-    held.close();
-    process.exit(code ?? (signal ? 1 : 0));
-  });
+  process.stdin.on('end', () => setTimeout(() => relay.stop('SIGTERM'), CHILD_EXIT_GRACE_MS).unref());
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(sig, () => relay.stop(sig));
 }
 
-main().catch((e: unknown) => {
+try {
+  main();
+} catch (e) {
   process.stderr.write(`agent-browser: ${e instanceof Error ? e.message : String(e)}\n`);
   process.exit(1);
-});
+}

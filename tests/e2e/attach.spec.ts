@@ -44,14 +44,16 @@ test('A1: 붙이기 명령에 MCP로 navigate·snapshot을 보내면 새 세션�
   const mcp = await attach();
   const tools = await mcp.rpc('tools/list', {}) as { result?: { tools?: { name: string }[] } };
   expect(tools.result?.tools?.map((t) => t.name)).toEqual(expect.arrayContaining(['navigate_page', 'take_snapshot', 'list_pages']));
-  expect(await agentWindows()).toBe(1);
+  expect(await agentWindows()).toBe(0); // ADR-0015: 도구를 쓰기 전에는 세션을 열지 않는다
   const pageId = await firstPageId(mcp);
+  expect(await agentWindows()).toBe(1);
   await mcp.tool('navigate_page', { pageId, type: 'url', url: `${server.base}/a` });
   expect(await mcp.tool('take_snapshot', { pageId })).toMatch(/heading "A"/);
 });
 
 test('A2: 붙이기 명령 2개는 세션이 따로 생기고 서로의 탭이 보이지 않는다', async () => {
   const [a, b] = await Promise.all([attach(), attach()]);
+  await Promise.all([a.tool('list_pages'), b.tool('list_pages')]);
   expect(await agentWindows()).toBe(2);
   await a.tool('navigate_page', { pageId: await firstPageId(a), type: 'url', url: `${server.base}/a` });
   await b.tool('navigate_page', { pageId: await firstPageId(b), type: 'url', url: `${server.base}/b` });
@@ -70,6 +72,7 @@ for (const [name, end] of [
 ] as const) {
   test(`A3 ${name} 그 세션이 5초 안에 끝나고 다른 세션은 그대로다`, async () => {
     const [a, b] = await Promise.all([attach(), attach()]);
+    await Promise.all([a.tool('list_pages'), b.tool('list_pages')]);
     expect(await agentWindows()).toBe(2);
     end(a.proc);
     await waitFor(async () => (await agentWindows()) === 1, '끝난 세션이 사라짐', CLOSE_WITHIN_MS);
@@ -79,14 +82,30 @@ for (const [name, end] of [
   });
 }
 
-test('A5(개발 실행): 앱이 꺼져 있으면 이유를 stderr에 쓰고 0이 아닌 코드로 끝난다', async () => {
-  const proc = spawn(process.execPath, [CLI], { env: { ...process.env, AGENT_BROWSER_PROFILE: join(profileOf(app), 'nowhere') }, stdio: ['pipe', 'pipe', 'pipe'] });
+test('A5(개발 실행): 앱이 꺼져 있어도 연결과 도구 목록은 되고, 도구를 쓰면 이유를 답하며 연결은 남는다', async () => {
+  const proc = spawn(process.execPath, [CLI], { env: { ...process.env, AGENT_BROWSER_PROFILE: join(profileOf(app), 'nowhere') }, stdio: ['pipe', 'pipe', 'ignore'] });
   running.push(proc);
-  let err = '';
-  proc.stderr!.on('data', (d: Buffer) => { err += d.toString(); });
-  const code = await new Promise<number | null>((ok) => proc.on('exit', (c) => ok(c)));
-  expect(code).not.toBe(0);
-  expect(err).toMatch(/꺼져 있다/);
+  const mcp = await McpClient.over(proc);
+  const count = async () => ((await mcp.rpc('tools/list', {})) as { result?: { tools?: unknown[] } }).result?.tools?.length ?? 0;
+  expect(await count()).toBeGreaterThan(0);
+  await expect(mcp.tool('list_pages')).rejects.toThrow(/꺼져 있다/);
+  await expect(mcp.tool('list_pages')).rejects.toThrow(/꺼져 있다/); // 다시 불러도 답한다
+  expect(await count()).toBeGreaterThan(0);
+  expect(proc.exitCode).toBeNull();
+});
+
+test('F1(ADR-0015): 첫 도구 여러 개를 한꺼번에 불러도 세션은 하나만 열리고 모두 답한다', async () => {
+  const mcp = await attach();
+  const pages = await Promise.all([mcp.tool('list_pages'), mcp.tool('list_pages'), mcp.tool('list_pages')]);
+  for (const p of pages) expect(p).toContain('about:blank');
+  expect(await agentWindows()).toBe(1);
+});
+
+test('F2(ADR-0015): 도구를 한 번도 안 쓰고 끝내면 세션 없이 프로세스가 끝난다', async () => {
+  const mcp = await attach();
+  mcp.proc.stdin!.end();
+  await waitFor(async () => mcp.proc.exitCode !== null || mcp.proc.signalCode !== null, '붙이기 명령이 끝남', CLOSE_WITHIN_MS);
+  expect(await agentWindows()).toBe(0);
 });
 
 test('B5(spec-company-setup): initialize 응답 안내에 agent-browser 사용 안내가 앞에 붙고 원래 안내는 남는다', async () => {
