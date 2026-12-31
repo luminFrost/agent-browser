@@ -331,11 +331,11 @@ test(`C1 끄는 중 다시 열기(${REOPEN_GAPS_MS.join('·')}ms 뒤, 간격마�
 const ATTACH = join(APP, 'Contents', 'Resources', 'agent-browser-mcp');
 /** A3: 붙이기 명령이 끝나면 그 세션이 이 시간 안에 끝난다 */
 const ATTACH_CLOSE_WITHIN_MS = 5_000;
-/** A5: 앱이 꺼져 있을 때 붙이기 명령이 15초 안에 붙는다(MCP initialize 응답까지) */
+/** A5: 앱이 꺼져 있을 때 첫 도구가 15초 안에 앱을 켜고 답한다 */
 const ATTACH_START_WITHIN_MS = 15_000 + 5_000;
 const ATTACH_COUNT = 3;
 
-test('A5·A6·A1·A2·A3·E1 붙이기 명령: 앱이 꺼져 있어도 Node 없이 동시에 3개를 띄우면 앱이 1번 켜지고 각자 자기 세션에 붙으며(창은 사람 창 1개뿐), 끝나면 그 세션이 끝난다', async () => {
+test('A5·A6·A1·A2·A3·E1 붙이기 명령: 앱이 꺼진 채 Node 없이 동시에 3개를 띄우면 앱은 켜지지 않고, 도구를 처음 쓸 때 1번 켜지며 각자 자기 세션에 붙으며(창은 사람 창 1개뿐), 끝나면 그 세션이 끝난다', async () => {
   const profile = mkdtempSync(join(tmpdir(), 'ab-attach-'));
   const server = await startTestServer();
   const procs: ChildProcess[] = [];
@@ -345,12 +345,17 @@ test('A5·A6·A1·A2·A3·E1 붙이기 명령: 앱이 꺼져 있어도 Node 없�
     expect(existsSync(controlFileOf(profile))).toBe(false); // 앱이 꺼져 있다
 
     // A5·A6: node가 없는 PATH, 앱 꺼짐, 거의 동시에 3개
-    const started = Date.now();
     const clients = await Promise.all(Array.from({ length: ATTACH_COUNT }, () => {
       const proc = spawn(ATTACH, [], { env: { HOME: process.env.HOME, PATH: NO_NODE_PATH, AGENT_BROWSER_PROFILE: profile }, stdio: ['pipe', 'pipe', 'ignore'] });
       procs.push(proc);
       return McpClient.over(proc);
     }));
+    // ADR-0015: 연결과 도구 목록만으로는 앱이 켜지지 않는다
+    for (const mcp of clients) await mcp.rpc('tools/list', {});
+    expect(existsSync(controlFileOf(profile))).toBe(false);
+    expect(launchersOf(profile)).toHaveLength(0);
+    const started = Date.now();
+    await Promise.all(clients.map((mcp) => mcp.tool('list_pages')));
     expect(Date.now() - started).toBeLessThan(ATTACH_START_WITHIN_MS);
     expect(launchersOf(profile)).toHaveLength(1); // ADR-0008: 런처는 1개
     // B5(spec-company-setup): 쓸 때 알 것이 MCP 안내로 온다
