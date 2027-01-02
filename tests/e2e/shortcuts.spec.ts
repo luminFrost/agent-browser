@@ -78,13 +78,17 @@ test('K2: 로딩 중에는 새로고침 버튼이 멈추기(✕)가 되고, 누�
   }
 });
 
-test('K2: 주소창에서 Enter로 연 페이지는(포커스가 사람 창 화면에 남음) Esc로 로딩이 멈춘다 (검증 1회차)', async () => {
+test('K2: 로딩 중 키보드 포커스가 페이지가 아니라 사람 창 화면에 있어도 Esc로 로딩이 멈춘다', async () => {
   app = await launch({ hidden: false });
-  await go('/slow'); // 주소창 submit: 포커스는 사람 창 화면(UI)에 남는다
+  await go('/slow');
   await waitFor(async () => (await loading()) || undefined, '로딩 중');
-  // 전제: 키보드 포커스가 페이지가 아니라 UI에 있다. 앱이 아는 포커스(focusedUi)로 본다 — document.hasFocus()는 OS 창 포커스에 따라
-  // Linux CI(가상 화면)에서 창이 포커스를 못 받으면 false가 되어 흔들렸다(main 72e1514 CI)
-  await waitFor(async () => (await shown(app!)).focusedUi || undefined, '키보드 포커스가 사람 창 화면에 있음');
+  // 주소창으로 페이지를 열면 포커스는 곧 페이지로 옮겨 간다(그때의 Esc는 위 시험이 본다). 페이지가 열린 뒤 ⌘L로 되찾은 상태를 만든다
+  await waitFor(async () => (await targets(app!)).some((t) => t.type === 'page' && t.url === `${base}/slow` && t.title === 'slow'), '페이지가 열림');
+  await menu('focus-address');
+  await waitFor(async () => (await shown(app!)).focusedUi, '⌘L로 포커스가 사람 창 화면에 옴');
+  await waitFor(() => ui<boolean>(`document.activeElement?.id === 'address'`), '주소창에 커서');
+  await ui(`document.querySelector('#address').blur()`); // 주소창 안의 Esc는 쓰던 글을 되돌리는 일이다(K3)
+  expect([await loading(), (await shown(app)).focusedUi], '전제: 로딩 중이고 포커스가 사람 창 화면에 있음').toEqual([true, true]);
   await app.request({ type: 'humanKey', key: 'Escape', target: 'ui' }, 'done');
   await waitFor(async () => !(await loading()), 'UI 포커스에서 Esc로 멈춤', 5000);
 });
