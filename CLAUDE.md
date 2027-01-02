@@ -13,6 +13,7 @@
 # 규칙
 - 원본 CDP는 런처만 쥔다. TCP 디버그 포트와 `_electron.launch`를 쓰지 않는다(ADR-0002).
 - E2E는 `dist/`를 쓰므로 먼저 build한다.
+- PR은 작업 단계와 상관없이 `.aif/overrides/deliver.md`의 차례로 올린다.
 
 # 함정
 - 런처가 브라우저를 띄울 때 `ELECTRON_RUN_AS_NODE`를 뺀다.
