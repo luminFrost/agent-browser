@@ -317,6 +317,7 @@ if (process.platform === 'darwin') {
     expect(other, '전제: 다른 탭을 본다').not.toBe(recTab);
     expect(await menuLabel('record')).toBe('녹화 중지');
     expect((await indicator()).tabs, '빨간 점은 녹화 중인 탭에만').toEqual([recTab]);
+    await new Promise((ok) => setTimeout(ok, 1500)); // 바로 멈추면 담긴 것이 없어 파일을 남기지 않는다(빈 녹화)
     await menu('record'); // 이 탭에서 누르면 새 녹화가 아니라 그 녹화를 멈춘다
     await nextRecording();
     await new Promise((ok) => setTimeout(ok, 1500));

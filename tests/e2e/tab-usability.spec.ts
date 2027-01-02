@@ -23,11 +23,11 @@ async function go(path: string) {
 
 test('K1: 탭 36px 이상·폭 200px 이상(새 탭도)·글자 14px, + 버튼 28×28 이상, 주소창 14px, 페이지는 머리 바로 아래', async () => {
   app = await launch();
-  const s = await ui<{ tabH: number; tabW: number; tabFont: string; plusW: number; plusH: number; addrFont: string; head: number; winH: number }>(`(() => {
+  const s = await ui<{ tabH: number; tabW: number; tabFont: string; plusW: number; plusH: number; addrFont: string; head: number }>(`(() => {
     const r = (sel) => document.querySelector(sel).getBoundingClientRect();
     return { tabH: r('#tabs .tab').height, tabW: r('#tabs .tab').width, tabFont: getComputedStyle(document.querySelector('#tabs .tab .title')).fontSize,
       plusW: r('#new-tab').width, plusH: r('#new-tab').height, addrFont: getComputedStyle(document.querySelector('#address')).fontSize,
-      head: ['#tabbar', '#nav', '#bookmarks'].reduce((h, s) => h + (document.querySelector(s)?.offsetHeight ?? 0), 0), winH: innerHeight };
+      head: ['#tabbar', '#nav', '#bookmarks'].reduce((h, s) => h + (document.querySelector(s)?.offsetHeight ?? 0), 0) };
   })()`);
   // 사람 후기(11-25 14:39): 처음 탭·+로 연 탭 모두 가로·세로가 작다 → 제목이 짧은 "새 탭"도 Chrome처럼 넓게
   expect(s.tabH).toBeGreaterThanOrEqual(36);
@@ -39,7 +39,11 @@ test('K1: 탭 36px 이상·폭 200px 이상(새 탭도)·글자 14px, + 버튼 2
   // 페이지 영역 높이 = 창 높이 - 머리 높이(탭 막대·주소창 줄·북마크 막대, 카드 20261125-bookmarks). Electron 쪽 TOOLBAR_HEIGHT와 CSS가 어긋나면 틈이나 겹침이 생긴다
   await go('/a');
   const page = (await targets(app)).find((t) => t.type === 'page' && t.url === `${server.base}/a`)!;
-  expect(await evaluate<number>(app, page.targetId, 'innerHeight')).toBe(s.winH - s.head);
+  // Linux는 창이 뜬 뒤 메뉴 막대가 붙어 창 안쪽이 줄어든다. 미리 잰 높이와 견주지 않고 둘을 함께 다시 잰다
+  await expect.poll(async () => {
+    const [winH, pageH] = [await ui<number>('innerHeight'), await evaluate<number>(app, page.targetId, 'innerHeight')];
+    return winH - pageH;
+  }, { message: '창 높이 - 페이지 높이 = 머리 높이' }).toBe(s.head);
 });
 
 test('K2: ⌘T 새 탭(주소창에 커서), ⌘W 닫기, ⇧⌘T 다시 열기, ⇧⌘K 복제(바로 옆)', async () => {
